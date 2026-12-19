@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -27,3 +27,12 @@ jobs:
         with:
           name: AshenfallLauncher-Windows
           path: launcher-dist/AshenfallLauncher.exe
+      - name: Publish launcher update release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $hash = (Get-FileHash launcher-dist/AshenfallLauncher.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  AshenfallLauncher.exe" | Out-File -Encoding ascii launcher-dist/LAUNCHER-SHA256SUMS.txt
+          $tag = "launcher-$env:GITHUB_RUN_NUMBER-$($env:GITHUB_SHA.Substring(0,7))"
+          gh release create $tag launcher-dist/AshenfallLauncher.exe launcher-dist/LAUNCHER-SHA256SUMS.txt --title "Ashenfall Launcher $tag" --notes "Automatic launcher update."

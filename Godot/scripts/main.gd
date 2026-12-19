@@ -248,7 +248,7 @@ func _show_character_screen() -> void:
   var row := i / 4
   var col := i % 4
   var entry: Variant = characters[i]
-  var title := " + CREATE CHARACTER" if entry == null else str(entry.get("name", "Wanderer")) + "  /  " + CLASSES[clampi(int(entry.get("class", 0)), 0, 5)] + "  Lv." + str(entry.get("level", 1))
+  var title: String = " + CREATE CHARACTER" if entry == null else str(entry.get("name", "Wanderer")) + "  /  " + CLASSES[clampi(int(entry.get("class", 0)), 0, 5)] + "  Lv." + str(entry.get("level", 1))
   _make_button(screen_root, title, Rect2(60 + col * 270, 155 + row * 95, 255, 72), func() -> void: _select_slot(slot))
  _make_label(screen_root, "12 CHARACTER SLOTS  •  ALL CLASSES CAN USE ALL EQUIPMENT AND SKILLS", Rect2(60, 480, 1050, 40), 16)
 

@@ -13,7 +13,9 @@ public sealed class LauncherForm : Form {
  static readonly HttpClient Http=CreateHttp();
  readonly string install=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Ashenfall","Game");
  readonly Label status=new(){AutoSize=false,Text="SYSTEM READY  •  AWAITING COMMAND",TextAlign=ContentAlignment.MiddleLeft};
- readonly ProgressBar progress=new(){Width=562,Height=8,Style=ProgressBarStyle.Continuous};
+ readonly ProgressBar progress=new(){Width=562,Height=18,Style=ProgressBarStyle.Continuous,Maximum=100};
+ readonly Label downloadDetails=new(){AutoSize=false,Text="DOWNLOAD  •  READY",TextAlign=ContentAlignment.MiddleLeft,ForeColor=Color.FromArgb(225,189,131),Font=new Font("Consolas",9,FontStyle.Bold)};
+ readonly Label downloadSpeed=new(){AutoSize=false,Text="0.0 MB/s",TextAlign=ContentAlignment.MiddleRight,ForeColor=Color.FromArgb(174,190,191),Font=new Font("Consolas",9,FontStyle.Bold)};
  readonly Button action=new(){Text="▶   ENTER ASHENFALL",Width=252,Height=58,FlatStyle=FlatStyle.Flat,Cursor=Cursors.Hand};
  readonly Label build=new(){Text="WINDOWS  •  LIVE BUILD",AutoSize=true};
  readonly Panel overlay=new(){Visible=false,BackColor=Color.FromArgb(23,27,34)};
@@ -39,7 +41,9 @@ public sealed class LauncherForm : Form {
   status.SetBounds(58,420,560,28);
   status.ForeColor=Color.FromArgb(174,190,191);status.BackColor=Color.Transparent;
   status.Font=new Font("Consolas",10,FontStyle.Bold);
-  progress.SetBounds(58,454,560,9);
+  progress.SetBounds(58,454,560,18);
+  downloadDetails.SetBounds(58,476,420,20);
+  downloadSpeed.SetBounds(478,476,140,20);
   progress.ForeColor=Color.FromArgb(174,119,64);
   action.SetBounds(624,413,246,59);
   action.BackColor=Color.FromArgb(147,89,43);
@@ -49,13 +53,13 @@ public sealed class LauncherForm : Form {
   action.FlatAppearance.BorderSize=1;
   action.FlatAppearance.MouseOverBackColor=Color.FromArgb(180,108,50);
   action.Click+=async(_,_)=>await UpdateAndLaunch();
-  build.SetBounds(60,493,280,25);
+  build.SetBounds(60,504,400,25);
   build.Font=new Font("Consolas",9);
   build.ForeColor=Color.FromArgb(148,157,155);
-  footer.SetBounds(58,537,800,22);
+  footer.SetBounds(58,544,800,22);
   footer.Font=new Font("Consolas",8);
   footer.ForeColor=Color.FromArgb(103,115,117);
-  Controls.AddRange([status,progress,action,build,footer]);
+  Controls.AddRange([status,progress,downloadDetails,downloadSpeed,action,build,footer]);
   var menu=new[]{newsButton,notesButton,settingsButton};
   for(int i=0;i<menu.Length;i++){
    var btn=menu[i];btn.SetBounds(58+i*128,12,120,32);
@@ -174,7 +178,7 @@ public sealed class LauncherForm : Form {
   }
  }
  async Task UpdateAndLaunch(){
-  action.Enabled=false;progress.Value=0;
+  action.Enabled=false;progress.Value=0;downloadDetails.Text="CHECKING FOR UPDATES";downloadSpeed.Text="";
   try{
    status.Text="Checking latest release...";
    using var response=await Http.GetAsync(ReleasesApi);response.EnsureSuccessStatusCode();
@@ -189,14 +193,14 @@ public sealed class LauncherForm : Form {
    string versionFile=Path.Combine(install,"version.txt");string installed=File.Exists(versionFile)?File.ReadAllText(versionFile).Trim():"";
    if(installed!=version){
     string zipPath=Path.Combine(Path.GetTempPath(),"ashenfall-update.zip"),stage=install+"_staging";
-    status.Text=$"Downloading Ashenfall {version}...";
+    status.Text=$"Downloading Ashenfall {version}...";downloadDetails.Text="CONNECTING TO DOWNLOAD SERVER";
     await Download(zip.GetProperty("browser_download_url").GetString()!,zipPath);
     string sumsText=await Http.GetStringAsync(sums.GetProperty("browser_download_url").GetString()!);
     string expected=FindHash(sumsText,"Ashenfall-Windows-x64.zip");
     await using var checksumStream=File.OpenRead(zipPath);
     string actual=Convert.ToHexString(await SHA256.HashDataAsync(checksumStream));
     if(!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(expected),Convert.FromHexString(actual)))throw new InvalidOperationException("SHA-256 verification failed.");
-    status.Text="Installing update...";
+    status.Text="Installing update...";downloadDetails.Text="EXTRACTING GAME FILES";downloadSpeed.Text="";
     if(Directory.Exists(stage))Directory.Delete(stage,true);Directory.CreateDirectory(stage);
     ZipFile.ExtractToDirectory(zipPath,stage,true);
     string[] entries=Directory.GetFileSystemEntries(stage);string source=entries.Length==1&&Directory.Exists(entries[0])?entries[0]:stage;
@@ -206,7 +210,7 @@ public sealed class LauncherForm : Form {
     File.WriteAllText(Path.Combine(install,"version.txt"),version);Directory.Delete(stage,true);File.Delete(zipPath);
    }
    string game=Path.Combine(install,ExeName);if(!File.Exists(game))throw new FileNotFoundException("Ashenfall.exe was not found after installation.");
-   status.Text=$"Ashenfall {version} is ready. Launching...";Process.Start(new ProcessStartInfo(game){WorkingDirectory=install,UseShellExecute=true});status.Text="Game launched.";
+   status.Text=$"Ashenfall {version} is ready. Launching...";downloadDetails.Text="GAME READY";downloadSpeed.Text="";Process.Start(new ProcessStartInfo(game){WorkingDirectory=install,UseShellExecute=true});status.Text="Game launched.";
   }catch(Exception ex){status.Text="Update failed.";MessageBox.Show(this,ex.Message,"Ashenfall Launcher",MessageBoxButtons.OK,MessageBoxIcon.Error);}
   finally{action.Enabled=true;action.Text="▶   ENTER ASHENFALL";}
  }
@@ -289,7 +293,9 @@ public sealed class LauncherForm : Form {
     double seconds=Math.Max((clock.ElapsedMilliseconds-lastTick)/1000d,0.001);
     double mbps=(done-lastBytes)/1048576d/seconds;
     if(total>0)progress.Value=Math.Clamp((int)(done*100/total.Value),0,100);
-    status.Text=total>0?$"Downloading {done/1048576d:0.0}/{total.Value/1048576d:0.0} MB  ({mbps:0.0} MB/s)":$"Downloading {done/1048576d:0.0} MB  ({mbps:0.0} MB/s)";
+    downloadDetails.Text=total>0?$"{done/1048576d:0.0} / {total.Value/1048576d:0.0} MB   •   {progress.Value}%":$"{done/1048576d:0.0} MB downloaded";
+    downloadSpeed.Text=$"{mbps:0.0} MB/s";
+    status.Text="DOWNLOADING GAME FILES";
     lastTick=clock.ElapsedMilliseconds;
     lastBytes=done;
    }
@@ -299,6 +305,8 @@ public sealed class LauncherForm : Form {
   if(total>0&&done!=total.Value)throw new IOException("Download was interrupted. Click Check / Play to resume.");
   File.Move(partial,path,true);
   progress.Value=100;
+  downloadDetails.Text=total>0?$"{done/1048576d:0.0} / {total.Value/1048576d:0.0} MB   •   100%":$"{done/1048576d:0.0} MB downloaded";
+  downloadSpeed.Text="COMPLETE";
  }
  static string FindHash(string text,string filename){foreach(string line in text.Split('\n',StringSplitOptions.RemoveEmptyEntries)){var p=line.Trim().Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);if(p.Length>=2&&p[^1].TrimStart('*')==filename)return p[0];}throw new InvalidOperationException("Checksum entry is missing.");}
 }

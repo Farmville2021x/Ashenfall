@@ -744,8 +744,14 @@ func _socketed_support_count() -> int:
                     count += 1
     return count
 
+func _unhandled_key_input(event: InputEvent) -> void:
+    if inventory_open and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_I:
+        _close_inventory()
+        get_viewport().set_input_as_handled()
+
 func _show_inventory() -> void:
     inventory_open = true
+    selected_gem = -1
     menu_open = true
     _clear_screen()
     var backdrop := ColorRect.new()

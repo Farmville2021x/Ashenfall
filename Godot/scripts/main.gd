@@ -1,6 +1,8 @@
 extends Node3D
 
 const ARENA_SIZE := 24.0
+const ACT_ONE_SPAWN := Vector3(0.0, 0.0, 5.5)
+const TOWN_SAFE_RADIUS := 18.5
 var player: CharacterBody3D
 var camera: Camera3D
 var hud: Label
@@ -624,6 +626,12 @@ func _create_character() -> void:
 
 func _enter_character() -> void:
  _clear_selection_stage()
+ # All new and returning characters enter through the Act I settlement.
+ player.position = ACT_ONE_SPAWN
+ player.velocity = Vector3.ZERO
+ move_target = ACT_ONE_SPAWN
+ moving_to_target = false
+ _update_camera(1.0)
  if is_instance_valid(gameplay_hud_layer):
   gameplay_hud_layer.visible = true
  var entry: Dictionary = characters[active_slot]
@@ -717,6 +725,8 @@ func _allocate_passive(id: int) -> void:
 func _setup_player() -> void:
     player = _make_body(Color("#67cbd2"), 0.42)
     player.name = "Wanderer"
+    player.position = ACT_ONE_SPAWN
+    move_target = ACT_ONE_SPAWN
     var blade := _box(player, Vector3(0.6, 0.8, -0.35), Vector3(0.12, 0.12, 1.1), _material(Color("#c6d3d6"), true))
     blade.rotation_degrees.y = -15
 
@@ -926,7 +936,8 @@ func _spawn_enemy() -> void:
     var pos := Vector3(rng.randf_range(-20, 20), 0, rng.randf_range(-20, 20))
     if pos.distance_to(player.position) < 8:
         pos = player.position + Vector3(rng.randf_range(8, 12), 0, rng.randf_range(8, 12))
-    if absf(pos.x) < 19.0 and absf(pos.z) < 19.0:
+    # Hostile spawns belong outside the Act I town square.
+    if absf(pos.x) < TOWN_SAFE_RADIUS and absf(pos.z) < TOWN_SAFE_RADIUS:
         pos = Vector3(rng.randf_range(-21.0,-19.5),0,rng.randf_range(-21.0,21.0))
     enemy.position = pos.clamp(Vector3(-22, 0, -22), Vector3(22, 0, 22))
     enemy.set_meta("hp", 3)
@@ -1001,11 +1012,11 @@ func _physics_process(delta: float) -> void:
             continue
         var offset: Vector3 = player.position - enemy.position
         var distance: float = offset.length()
-        if distance > 1.25:
+        if distance > 1.25 and not (absf(player.position.x) < TOWN_SAFE_RADIUS and absf(player.position.z) < TOWN_SAFE_RADIUS):
             enemy.velocity = offset.normalized() * 2.6
             enemy.move_and_slide()
         var timer := float(enemy.get_meta("hit_timer")) - delta
-        if distance < 1.5 and timer <= 0:
+        if distance < 1.5 and timer <= 0 and not (absf(player.position.x) < TOWN_SAFE_RADIUS and absf(player.position.z) < TOWN_SAFE_RADIUS):
             if rng.randf()*100.0 >= float(bonuses.dodge):
                 var hit := maxi(1,roundi(800.0/(100.0+float(bonuses.armor))))
                 hp = maxi(0, hp - hit)

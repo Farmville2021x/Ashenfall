@@ -290,99 +290,141 @@ func _clear_selection_stage() -> void:
 func _stage_piece(parent: Node3D, position: Vector3, dimensions: Vector3, tint: Color) -> void:
  _box(parent, position, dimensions, _material(tint))
 
+func _stage_limb(parent: Node3D, from: Vector3, to: Vector3, thickness: float, tint: Color) -> void:
+ var piece := MeshInstance3D.new()
+ var mesh := CylinderMesh.new()
+ mesh.top_radius = thickness
+ mesh.bottom_radius = thickness * 1.15
+ mesh.height = from.distance_to(to)
+ piece.mesh = mesh
+ piece.material = _material(tint)
+ piece.position = (from + to) * 0.5
+ piece.quaternion = Quaternion(Vector3.UP, (to - from).normalized())
+ parent.add_child(piece)
+
 func _build_selection_stage() -> void:
  _clear_selection_stage()
  selection_stage = Node3D.new()
  selection_stage.position = Vector3(0, 0, -65)
  add_child(selection_stage)
- var wood := Color("#302b28")
- var iron := Color("#171c21")
- for i in range(13):
-  _stage_piece(selection_stage, Vector3(0, -0.15, float(i) - 6.0), Vector3(15, 0.25, 0.9), wood)
+ var timber := Color("#292321")
+ var plank := Color("#3d302a")
+ var iron := Color("#17191b")
+ var stone := Color("#272a2a")
+ # A complete room, not an exposed floating platform.
+ _stage_piece(selection_stage, Vector3(0, -0.2, 0), Vector3(19, 0.4, 20), stone)
+ _stage_piece(selection_stage, Vector3(0, 5.5, 0), Vector3(19, 0.5, 20), timber)
+ _stage_piece(selection_stage, Vector3(0, 2.5, -9.7), Vector3(19, 5.5, 0.5), stone)
  for side in [-1, 1]:
-  for i in range(7):
-   _stage_piece(selection_stage, Vector3(float(side) * 7.0, 2.3, float(i) * 2.0 - 6.0), Vector3(0.25, 4.6, 0.2), iron)
-  for height in [0.7, 2.0, 3.7]:
-   _stage_piece(selection_stage, Vector3(float(side) * 7.0, height, 0), Vector3(0.22, 0.13, 14), iron)
- _stage_piece(selection_stage, Vector3(0, 4.6, -6.5), Vector3(15, 0.5, 0.6), iron)
- var palette := [Color("#3b4149"), Color("#514b3e"), Color("#3a4560"), Color("#4c354b"), Color("#494744"), Color("#58352f")]
+  _stage_piece(selection_stage, Vector3(float(side) * 9.4, 2.5, 0), Vector3(0.5, 5.5, 20), stone)
+  for bay in range(5):
+   var z := float(bay) * 4.0 - 8.0
+   _stage_piece(selection_stage, Vector3(float(side) * 7.3, 2.6, z), Vector3(0.5, 5.2, 0.55), timber)
+   _stage_piece(selection_stage, Vector3(float(side) * 7.3, 4.7, z + 1.8), Vector3(0.35, 0.4, 3.6), timber)
+   for bar in range(5):
+    _stage_piece(selection_stage, Vector3(float(side) * 7.3, 2.3, z + float(bar) * 0.68), Vector3(0.09, 4.1, 0.09), iron)
+ for i in range(19):
+  _stage_piece(selection_stage, Vector3(0, -0.015, float(i) - 9.0), Vector3(18.7, 0.06, 0.82), plank.darkened(0.13 if i % 3 == 0 else 0.0))
+ for i in range(6):
+  var z := float(i) * 3.4 - 8.5
+  _stage_piece(selection_stage, Vector3(0, 5.05, z), Vector3(18.5, 0.45, 0.45), timber)
+  for side in [-1, 1]:
+   _stage_piece(selection_stage, Vector3(float(side) * 5.0, 4.5, z), Vector3(0.16, 1.2, 0.16), iron)
+ # Six distinct humanoid silhouettes; equipment is deliberately separate geometry.
+ var palette := [Color("#444a50"), Color("#534839"), Color("#303e56"), Color("#493645"), Color("#4c4942"), Color("#583b33")]
  for i in range(6):
   var figure := Node3D.new()
-  figure.position = Vector3((float(i) - 2.5) * 2.25, 0, 0)
+  figure.position = Vector3((float(i) - 2.5) * 1.95, 0, -1.2 + absf(float(i) - 2.5) * 0.28)
   selection_stage.add_child(figure)
-  var skin := _material(Color("#81756c"))
-  var cloth := _material(palette[i])
+  var cloth: Color = palette[i]
+  var skin := Color("#887267") if i != 4 else Color("#aaa29a")
   var torso := MeshInstance3D.new()
-  var torso_mesh := CapsuleMesh.new()
-  torso_mesh.radius = 0.36 if i != 5 else 0.46
-  torso_mesh.height = 1.05
-  torso.mesh = torso_mesh
-  torso.material = cloth
-  torso.position.y = 1.35
+  var chest := BoxMesh.new()
+  chest.size = Vector3(0.85 if i == 0 or i == 5 else 0.67, 0.94, 0.4)
+  torso.mesh = chest
+  torso.material = _material(cloth)
+  torso.position.y = 1.42
   figure.add_child(torso)
   var head := MeshInstance3D.new()
-  var head_mesh := SphereMesh.new()
-  head_mesh.radius = 0.23
-  head.mesh = head_mesh
-  head.material = skin
-  head.position.y = 2.13
+  var face := SphereMesh.new()
+  face.radius = 0.23
+  face.height = 0.49
+  head.mesh = face
+  head.material = _material(skin)
+  head.position = Vector3(0, 2.19, 0)
   figure.add_child(head)
+  _stage_piece(figure, Vector3(0, 0.94, 0), Vector3(0.7, 0.18, 0.38), cloth.darkened(0.35))
   for side in [-1, 1]:
-   _stage_piece(figure, Vector3(float(side) * 0.19, 0.47, 0), Vector3(0.25, 0.92, 0.3), cloth.albedo_color)
-   _stage_piece(figure, Vector3(float(side) * 0.49, 1.28, 0), Vector3(0.22, 0.94, 0.25), skin.albedo_color)
+   _stage_limb(figure, Vector3(float(side) * 0.23, 1.0, 0), Vector3(float(side) * 0.27, 0.14, 0.04), 0.14, cloth.darkened(0.3))
+   _stage_limb(figure, Vector3(float(side) * 0.45, 1.75, 0), Vector3(float(side) * 0.54, 0.96, 0.1), 0.12, skin)
+   _stage_piece(figure, Vector3(float(side) * 0.28, 0.14, 0.14), Vector3(0.32, 0.25, 0.57), iron)
+  if i == 0:
+   _stage_piece(figure, Vector3(0, 2.43, 0), Vector3(0.55, 0.26, 0.53), iron)
+   for side in [-1, 1]:
+    _stage_piece(figure, Vector3(float(side) * 0.5, 1.76, 0), Vector3(0.43, 0.27, 0.52), iron)
+  elif i == 1:
+   _stage_piece(figure, Vector3(0, 2.38, 0.08), Vector3(0.6, 0.2, 0.56), cloth.darkened(0.45))
+  elif i == 2 or i == 4:
+   _stage_piece(figure, Vector3(0, 0.62, 0), Vector3(0.76, 1.1, 0.42), cloth)
+  elif i == 5:
+   _stage_piece(figure, Vector3(0, 1.6, 0.25), Vector3(0.7, 0.13, 0.15), Color("#8b3d35"))
   selection_models.append(figure)
- var key := OmniLight3D.new()
- key.position = Vector3(-4, 4, 3)
- key.light_color = Color("#edb77c")
- key.light_energy = 2.0
- key.omni_range = 20.0
- selection_stage.add_child(key)
+ for x in [-6.8, 6.8]:
+  var torch := OmniLight3D.new()
+  torch.position = Vector3(x, 3.0, -3.0)
+  torch.light_color = Color("#ff9d4b")
+  torch.light_energy = 2.2
+  torch.omni_range = 11.0
+  selection_stage.add_child(torch)
+  _stage_piece(selection_stage, Vector3(x, 2.7, -3.0), Vector3(0.18, 0.55, 0.18), Color("#a24e25"))
+ var fill := OmniLight3D.new()
+ fill.position = Vector3(0, 4.2, 3.0)
+ fill.light_color = Color("#91a9b8")
+ fill.light_energy = 1.4
+ fill.omni_range = 15.0
+ selection_stage.add_child(fill)
  selection_camera = Camera3D.new()
- selection_camera.position = selection_stage.position + Vector3(0, 2.7, 13.5)
+ selection_camera.fov = 55.0
+ selection_camera.position = selection_stage.position + Vector3(0, 2.6, 8.2)
  add_child(selection_camera)
- selection_camera.look_at(selection_stage.position + Vector3(0, 1.3, 0))
+ selection_camera.look_at(selection_stage.position + Vector3(0, 1.35, -1.2))
  selection_camera.current = true
 
 func _focus_selection(index: int) -> void:
  for i in range(selection_models.size()):
   var figure: Node3D = selection_models[i]
-  figure.scale = Vector3.ONE * (1.12 if i == index else 1.0)
+  figure.scale = Vector3.ONE * (1.08 if i == index else 1.0)
  if is_instance_valid(selection_camera):
-  selection_camera.position = selection_stage.position + Vector3((float(index) - 2.5) * 0.9, 2.5, 11.0)
-  selection_camera.look_at(selection_stage.position + Vector3((float(index) - 2.5) * 1.3, 1.4, 0))
+  var target := (float(index) - 2.5) * 1.95
+  var tween := create_tween()
+  tween.tween_property(selection_camera, "position", selection_stage.position + Vector3(target * 0.58, 2.45, 6.4), 0.45)
+  selection_camera.look_at(selection_stage.position + Vector3(target, 1.4, -1.0))
 
 func _show_character_screen() -> void:
  menu_open = true
  _build_selection_stage()
  _clear_screen()
- var backdrop := ColorRect.new()
- backdrop.color = Color("#080b1088")
- screen_root.add_child(backdrop)
- backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
- var left := ColorRect.new()
- left.color = Color("#15191ff0")
- screen_root.add_child(left)
- left.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
- left.offset_right = 375.0
- var trim := ColorRect.new()
- trim.color = Color("#a47741")
- trim.position = Vector2(372, 0)
- trim.size = Vector2(3, 1400)
- screen_root.add_child(trim)
- _make_label(screen_root, "A S H E N F A L L", Rect2(34, 25, 560, 60), 35)
- _make_label(screen_root, "THE HALL OF THE FALLEN", Rect2(38, 83, 500, 36), 18)
- _make_label(screen_root, "CHOOSE YOUR EXILE", Rect2(40, 143, 340, 38), 21)
+ var top := ColorRect.new()
+ top.color = Color("#090b0dba")
+ screen_root.add_child(top)
+ top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+ top.offset_bottom = 92
+ _make_label(screen_root, "A S H E N F A L L", Rect2(28, 10, 650, 48), 31)
+ _make_label(screen_root, "THE HALL OF THE FALLEN", Rect2(30, 57, 500, 26), 14)
+ var bottom := ColorRect.new()
+ bottom.color = Color("#090b0de8")
+ screen_root.add_child(bottom)
+ bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+ bottom.offset_top = -142
+ _make_label(screen_root, "SELECT A SOUL", Rect2(24, 0, 330, 28), 18).set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
  for i in range(12):
   var slot := i
   var entry: Variant = characters[i]
-  var title: String = "  +  EMPTY SOUL" if entry == null else "  %s  •  Lv.%d" % [str(entry.get("name", "Wanderer")), int(entry.get("level", 1))]
-  var button := _make_button(screen_root, title, Rect2(32, 193 + i * 40, 326, 36), func() -> void: _select_slot(slot))
-  button.alignment = HORIZONTAL_ALIGNMENT_LEFT
-  button.add_theme_color_override("font_hover_color", Color("#f4c47d"))
- _make_label(screen_root, "THE EMBERS REMEMBER", Rect2(425, 155, 730, 64), 39)
- _make_label(screen_root, "Beyond the veil, six paths lead into the same darkness.", Rect2(429, 224, 760, 38), 19)
- _make_label(screen_root, "Choose a soul from the left to enter the world.\n\nEvery class may wield every weapon and master every skill.\n\nYour choices shape the exile, not the other way around.", Rect2(430, 295, 710, 230), 19)
- _make_label(screen_root, "12 SOULS  /  ONE SHARED DESTINY", Rect2(430, 560, 700, 35), 17)
+  var title: String = "+ NEW" if entry == null else "%s  Lv.%d" % [str(entry.get("name", "Wanderer")), int(entry.get("level", 1))]
+  var button := _make_button(screen_root, title, Rect2(16 + (i % 6) * 175, -106 + (i / 6) * 48, 164, 41), func() -> void: _select_slot(slot))
+  button.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+  button.position = Vector2(16 + (i % 6) * 175, -106 + (i / 6) * 48)
+  button.alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 func _select_slot(slot: int) -> void:
  active_slot = slot
@@ -395,7 +437,7 @@ func _show_creation() -> void:
  _build_selection_stage()
  _clear_screen()
  var bg := ColorRect.new()
- bg.color = Color("#10141d88")
+ bg.color = Color("#10141d44")
  screen_root.add_child(bg)
  bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
  _make_label(screen_root, "CREATE YOUR EXILE", Rect2(70, 35, 850, 65), 36)

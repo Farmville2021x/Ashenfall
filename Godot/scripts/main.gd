@@ -210,9 +210,9 @@ func _clear_screen() -> void:
  screen_layer.layer = 10
  add_child(screen_layer)
  screen_root = Control.new()
+ screen_layer.add_child(screen_root)
  screen_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
  screen_root.mouse_filter = Control.MOUSE_FILTER_STOP
- screen_layer.add_child(screen_root)
 
 func _make_button(parent: Control, title: String, rect: Rect2, callback: Callable) -> Button:
  var button := Button.new()
@@ -239,8 +239,8 @@ func _show_character_screen() -> void:
  _clear_screen()
  var backdrop := ColorRect.new()
  backdrop.color = Color("#10141df2")
- backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
  screen_root.add_child(backdrop)
+ backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
  _make_label(screen_root, "ASHENFALL  /  HALL OF THE FALLEN", Rect2(60, 35, 850, 55), 32)
  _make_label(screen_root, "YOUR ORIGIN DOES NOT DETERMINE YOUR DESTINY", Rect2(62, 88, 850, 35), 16)
  for i in range(12):
@@ -263,8 +263,8 @@ func _show_creation() -> void:
  _clear_screen()
  var bg := ColorRect.new()
  bg.color = Color("#10141df2")
- bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
  screen_root.add_child(bg)
+ bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
  _make_label(screen_root, "CREATE YOUR EXILE", Rect2(70, 35, 850, 65), 36)
  _make_label(screen_root, "All weapons, armor and skills are available to every class.", Rect2(70, 100, 1000, 40), 19)
  name_edit = LineEdit.new()
@@ -315,17 +315,17 @@ func _show_passive_tree() -> void:
  _clear_screen()
  var bg := ColorRect.new()
  bg.color = Color("#0c111af5")
- bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
  screen_root.add_child(bg)
+ bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
  _make_label(screen_root, "THE ASHEN WEB  /  PASSIVE TREE", Rect2(24, 12, 780, 50), 29)
  _make_label(screen_root, "POINTS AVAILABLE: %d   |   WHEEL: ZOOM   DRAG: PAN   CLICK: ALLOCATE" % passive_points, Rect2(26, 64, 950, 35), 17).name = "Points"
  _make_button(screen_root, "RETURN TO WORLD", Rect2(860, 20, 250, 54), _close_passive_tree)
  tree_view = Control.new()
- tree_view.position = Vector2(0, 110)
- tree_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
  tree_view.set_script(preload("res://scripts/passive_tree_view.gd"))
- tree_view.set("owner_game", self)
  screen_root.add_child(tree_view)
+ tree_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+ tree_view.offset_top = 110.0
+ tree_view.set("owner_game", self)
  tree_zoom = 0.65
  tree_offset = Vector2.ZERO
  tree_view.queue_redraw()

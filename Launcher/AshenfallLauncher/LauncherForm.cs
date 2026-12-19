@@ -16,6 +16,18 @@ public sealed class LauncherForm : Form {
  readonly ProgressBar progress=new(){Width=562,Height=8,Style=ProgressBarStyle.Continuous};
  readonly Button action=new(){Text="▶   ENTER ASHENFALL",Width=252,Height=58,FlatStyle=FlatStyle.Flat,Cursor=Cursors.Hand};
  readonly Label build=new(){Text="WINDOWS  •  LIVE BUILD",AutoSize=true};
+ readonly Panel overlay=new(){Visible=false,BackColor=Color.FromArgb(23,27,34)};
+ readonly Label overlayTitle=new(){AutoSize=false,Font=new Font("Georgia",24,FontStyle.Bold),ForeColor=Color.FromArgb(225,189,131)};
+ readonly RichTextBox overlayBody=new(){ReadOnly=true,BorderStyle=BorderStyle.None,BackColor=Color.FromArgb(23,27,34),ForeColor=Color.FromArgb(220,218,205),Font=new Font("Segoe UI",11),ScrollBars=RichTextBoxScrollBars.Vertical,TabStop=false};
+ readonly Button newsButton=new(){Text="NEWS",FlatStyle=FlatStyle.Flat,Cursor=Cursors.Hand};
+ readonly Button notesButton=new(){Text="PATCH NOTES",FlatStyle=FlatStyle.Flat,Cursor=Cursors.Hand};
+ readonly Button settingsButton=new(){Text="SETTINGS",FlatStyle=FlatStyle.Flat,Cursor=Cursors.Hand};
+ readonly Button closeOverlay=new(){Text="✕  CLOSE",FlatStyle=FlatStyle.Flat,Cursor=Cursors.Hand};
+ readonly CheckBox animationToggle=new(){Text="Animated ember background",Checked=true,AutoSize=true,ForeColor=Color.Gainsboro,BackColor=Color.Transparent};
+ readonly System.Windows.Forms.Timer ambience=new(){Interval=65};
+ readonly Random random=new();
+ readonly List<(float X,float Y,float Speed,float Size)> sparks=new();
+ float phase;
  readonly Label footer=new(){Text="ASHENFALL  /  GATEWAY CLIENT                                      EST. 2026",AutoSize=true};
  static HttpClient CreateHttp(){var c=new HttpClient();c.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("AshenfallLauncher","0.4"));return c;}
  public LauncherForm(){
@@ -44,7 +56,68 @@ public sealed class LauncherForm : Form {
   footer.Font=new Font("Consolas",8);
   footer.ForeColor=Color.FromArgb(103,115,117);
   Controls.AddRange([status,progress,action,build,footer]);
+  var menu=new[]{newsButton,notesButton,settingsButton};
+  for(int i=0;i<menu.Length;i++){
+   var btn=menu[i];btn.SetBounds(58+i*128,12,120,32);
+   btn.BackColor=Color.FromArgb(31,33,38);btn.ForeColor=Color.FromArgb(216,177,117);
+   btn.FlatAppearance.BorderSize=0;btn.Font=new Font("Consolas",9,FontStyle.Bold);
+   Controls.Add(btn);btn.BringToFront();
+  }
+  newsButton.Click+=async(_,_)=>await ShowNews();
+  notesButton.Click+=async(_,_)=>await ShowPatchNotes();
+  settingsButton.Click+=(_,_)=>ShowSettings();
+  overlay.SetBounds(43,48,834,335);
+  overlay.Padding=new Padding(20);
+  overlayTitle.SetBounds(24,19,640,48);
+  overlayBody.SetBounds(24,76,780,235);
+  closeOverlay.SetBounds(680,18,125,35);
+  closeOverlay.BackColor=Color.FromArgb(76,48,40);closeOverlay.ForeColor=Color.Bisque;
+  closeOverlay.FlatAppearance.BorderColor=Color.FromArgb(149,103,70);
+  closeOverlay.Click+=(_,_)=>overlay.Visible=false;
+  overlay.Controls.AddRange([overlayTitle,overlayBody,closeOverlay]);
+  Controls.Add(overlay);overlay.BringToFront();
+  string prefs=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Ashenfall","launcher-settings.txt");
+  try{if(File.Exists(prefs))animationToggle.Checked=File.ReadAllText(prefs).Trim()!="animation=off";}catch{}
+  animationToggle.CheckedChanged+=(_,_)=>{
+   ambience.Enabled=animationToggle.Checked;
+   try{Directory.CreateDirectory(Path.GetDirectoryName(prefs)!);File.WriteAllText(prefs,animationToggle.Checked?"animation=on":"animation=off");}catch{}
+   Invalidate();
+  };
+  for(int i=0;i<36;i++)sparks.Add((random.Next(40,880),random.Next(50,380),0.4f+(float)random.NextDouble()*1.5f,1f+random.Next(1,4)));
+  ambience.Tick+=(_,_)=>{phase+=0.022f;for(int i=0;i<sparks.Count;i++){var p=sparks[i];p.Y-=p.Speed;if(p.Y<46){p.Y=382;p.X=random.Next(45,875);}sparks[i]=p;}Invalidate(new Rectangle(40,45,840,344));};
+  ambience.Enabled=animationToggle.Checked;
   Shown+=async(_,_)=>await CheckLauncherUpdate();
+ }
+ async Task ShowNews(){
+  ShowOverlay("CHRONICLES  /  NEWS","Loading the latest announcements...");
+  try{
+   using var response=await Http.GetAsync(ReleasesApi);response.EnsureSuccessStatusCode();
+   using var doc=JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+   var items=doc.RootElement.EnumerateArray().Take(5).Select(x=>
+    (x.GetProperty("name").GetString()??"Ashenfall Update")+"  •  "+x.GetProperty("published_at").GetString()?.Substring(0,10)).ToArray();
+   overlayBody.Text=items.Length>0?string.Join("\\n\\n",items):"The chronicles are quiet. New announcements will appear here.";
+  }catch{overlayBody.Text="Unable to load news. Your game can still be played.";}
+ }
+ async Task ShowPatchNotes(){
+  ShowOverlay("THE ARCHIVE  /  PATCH NOTES","Loading the latest patch notes...");
+  try{
+   using var response=await Http.GetAsync(ReleasesApi);response.EnsureSuccessStatusCode();
+   using var doc=JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+   var latest=doc.RootElement.EnumerateArray().FirstOrDefault(x=>x.GetProperty("tag_name").GetString()?.StartsWith("build-")==true);
+   overlayBody.Text=latest.ValueKind==JsonValueKind.Undefined?"No game patch notes published yet.":
+    (latest.GetProperty("name").GetString()??"Latest Build")+"\\n\\n"+(latest.GetProperty("body").GetString()??"No patch notes provided.");
+  }catch{overlayBody.Text="Patch notes are temporarily unavailable.";}
+ }
+ void ShowSettings(){
+  ShowOverlay("THE FORGE  /  SETTINGS","Launcher preferences\\n\\nChanges are saved automatically.");
+  animationToggle.Location=new Point(24,163);
+  overlay.Controls.Add(animationToggle);animationToggle.BringToFront();
+  animationToggle.Visible=true;
+ }
+ void ShowOverlay(string title,string body){
+  animationToggle.Visible=false;
+  overlayTitle.Text=title;overlayBody.Text=body;
+  overlay.Visible=true;overlay.BringToFront();
  }
  protected override void OnPaint(PaintEventArgs e){
   base.OnPaint(e);
@@ -52,16 +125,19 @@ public sealed class LauncherForm : Form {
   using(var bg=new LinearGradientBrush(ClientRectangle,Color.FromArgb(12,18,27),Color.FromArgb(29,23,24),LinearGradientMode.ForwardDiagonal))
    g.FillRectangle(bg,ClientRectangle);
   // Fractured-iron architecture, ember glow and an occult gate emblem.
-  using(var glow=new PathGradientBrush(new[]{new Point(540,40),new Point(920,40),new Point(920,405),new Point(540,405)})){
-   glow.CenterColor=Color.FromArgb(52,91,54,37);
-   glow.SurroundColors=new[]{Color.FromArgb(0,20,20,24)};
-   g.FillRectangle(glow,new Rectangle(540,40,380,365));
-  }
+  using(var glow=new SolidBrush(Color.FromArgb(22,110,65,34)))g.FillEllipse(glow,575,60,310,300);
   using(var hair=new Pen(Color.FromArgb(45,155,119,77),1)){
    for(int i=0;i<10;i++)g.DrawLine(hair,580+i*39,0,370+i*39,407);
    g.DrawLine(hair,40,394,880,394);
    g.DrawLine(hair,40,528,880,528);
    g.DrawRectangle(hair,39,38,842,344);
+  }
+  if(animationToggle.Checked){
+   foreach(var p in sparks){
+    int alpha=(int)(100+65*Math.Sin(phase+p.X));
+    using var spark=new SolidBrush(Color.FromArgb(Math.Clamp(alpha,25,180),230,133,57));
+    g.FillEllipse(spark,p.X,p.Y,p.Size,p.Size);
+   }
   }
   using(var line=new Pen(Color.FromArgb(164,132,83),2)){
    g.DrawLine(line,60,87,135,87);

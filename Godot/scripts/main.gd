@@ -4,6 +4,7 @@ const ARENA_SIZE := 24.0
 var player: CharacterBody3D
 var camera: Camera3D
 var hud: Label
+var gameplay_hud_layer: CanvasLayer
 var hp := 100
 var max_hp := 100
 var xp := 0
@@ -402,6 +403,8 @@ func _focus_selection(index: int) -> void:
 
 func _show_character_screen() -> void:
  menu_open = true
+ if is_instance_valid(gameplay_hud_layer):
+  gameplay_hud_layer.visible = false
  _build_selection_stage()
  _clear_screen()
  var top := ColorRect.new()
@@ -434,6 +437,8 @@ func _select_slot(slot: int) -> void:
   _enter_character()
 
 func _show_creation() -> void:
+ if is_instance_valid(gameplay_hud_layer):
+  gameplay_hud_layer.visible = false
  _build_selection_stage()
  _clear_screen()
  var bg := ColorRect.new()
@@ -475,6 +480,8 @@ func _create_character() -> void:
 
 func _enter_character() -> void:
  _clear_selection_stage()
+ if is_instance_valid(gameplay_hud_layer):
+  gameplay_hud_layer.visible = true
  var entry: Dictionary = characters[active_slot]
  level = int(entry.get("level", 1))
  xp = int(entry.get("xp", 0))
@@ -550,6 +557,7 @@ func _setup_camera() -> void:
 
 func _setup_ui() -> void:
     var layer := CanvasLayer.new()
+    gameplay_hud_layer = layer
     add_child(layer)
     var panel := ColorRect.new()
     panel.color = Color(0.03, 0.05, 0.07, 0.78)

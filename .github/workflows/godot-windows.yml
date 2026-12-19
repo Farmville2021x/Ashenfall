@@ -26,16 +26,21 @@ jobs:
           mv templates/* ~/.local/share/godot/export_templates/4.4.1.stable/
       - name: Import and validate project
         run: |
+          set -o pipefail
           cd Godot
-          ../Godot_v4.4.1-stable_linux.x86_64 --headless --path . --editor --import --quit
+          ../Godot_v4.4.1-stable_linux.x86_64 --headless --path . --editor --import --quit 2>&1 | tee ../godot-import.log
+          if grep -Eq "SCRIPT ERROR|Parse Error|Failed to load script" ../godot-import.log; then exit 1; fi
       - name: Export Windows executable
         run: |
           mkdir -p dist
           cd Godot
-          ../Godot_v4.4.1-stable_linux.x86_64 --headless --path . --export-release "Windows Desktop" ../dist/Ashenfall.exe
+          ../Godot_v4.4.1-stable_linux.x86_64 --headless --path . --export-release "Windows Desktop" ../dist/Ashenfall.exe 2>&1 | tee ../godot-export.log
+          if grep -Eq "SCRIPT ERROR|Parse Error|Failed to load script" ../godot-export.log; then exit 1; fi
       - name: Package Windows game
         run: |
           cd dist
+          test -s Ashenfall.exe
+          test -s Ashenfall.pck
           zip -9 Ashenfall-Windows-x64.zip Ashenfall.exe Ashenfall.pck
       - uses: actions/upload-artifact@v4
         with:

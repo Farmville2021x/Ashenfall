@@ -8,7 +8,14 @@ var combat := false
 var stride := 0.0
 var gait := 0.0
 var elapsed := 0.0
-var swing := 0.0
+const CONTACT := 0.48
+var attack_phase := 1.0
+var shroud: MeshInstance3D
+static var cloth: ArrayMesh
+var drift := Vector2.ZERO
+var inertia := Vector2.ZERO
+var clearance := 0.0
+var last_yaw := 0.0
 
 func _ready() -> void:
  name = "Dreadknight"
@@ -17,6 +24,13 @@ func _ready() -> void:
  rig = model.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
  for i in range(rig.get_bone_count()):
   joints[rig.get_bone_name(i)] = i
+ shroud = rig.find_child("Shroud", true, false) as MeshInstance3D
+ if shroud:
+  if cloth == null:
+   cloth = _build_cloth()
+  shroud.mesh = cloth
+  shroud.extra_cull_margin = 1.5
+ last_yaw = global_rotation.y
  for eye in [-1.0, 1.0]:
   var socket := BoneAttachment3D.new()
   rig.add_child(socket)
@@ -41,27 +55,122 @@ func show_gear(enabled: bool) -> void:
 func _pose(joint: String, x: float, y := 0.0, z := 0.0) -> void:
  rig.set_bone_pose_rotation(joints[joint], Quaternion.from_euler(Vector3(x, y, z)))
 
+# Keep the imported velvet, stitching and clasp on the same deformation field.
+# Bake once, then drive only the per-instance weights each frame.
+func _build_cloth() -> ArrayMesh:
+ var mesh := ArrayMesh.new()
+ mesh.blend_shape_mode = Mesh.BLEND_SHAPE_MODE_RELATIVE
+ for channel in ["Trail", "Turn", "FoldA", "FoldB", "Legs"]:
+  mesh.add_blend_shape(channel)
+ var chest: int = joints.Chest
+ var pelvis: int = joints.Pelvis
+ for bind in shroud.skin.get_bind_count():
+  match shroud.skin.get_bind_name(bind):
+   &"Chest": chest = bind
+   &"Pelvis": pelvis = bind
+ for surface in shroud.mesh.get_surface_count():
+  var arrays := shroud.mesh.surface_get_arrays(surface)
+  var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+  var bones: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
+  var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
+  var offsets := [PackedVector3Array(), PackedVector3Array(), PackedVector3Array(), PackedVector3Array(), PackedVector3Array()]
+  for i in vertices.size():
+   var p := vertices[i]
+   var pin := smoothstep(1.31, 2.0, p.y)
+   bones[i*4] = chest
+   bones[i*4+1] = pelvis
+   weights[i*4] = pin
+   weights[i*4+1] = 1.0-pin
+   var drop := clampf((2.02-p.y)/1.9, 0.0, 1.0)
+   var phase := 8.0*drop + 5.0*p.x
+   offsets[0].append(Vector3(0, 0.26*drop, -0.85)*drop)
+   offsets[1].append(Vector3(0.38, 0, 0.21*p.x)*drop*drop)
+   offsets[2].append(Vector3(0.036, 0.022, 0.066)*drop*sin(phase))
+   offsets[3].append(Vector3(0.036, 0.022, 0.066)*drop*cos(phase))
+   offsets[4].append(Vector3(0, 0.12*drop, -1.0)*(1.0-smoothstep(0.83, 1.53, p.y)))
+  arrays[Mesh.ARRAY_BONES] = bones
+  arrays[Mesh.ARRAY_WEIGHTS] = weights
+  var shapes: Array[Array] = []
+  for offset in offsets:
+   var shape := []
+   shape.resize(Mesh.ARRAY_MAX)
+   shape[Mesh.ARRAY_VERTEX] = offset
+   if arrays[Mesh.ARRAY_NORMAL] != null:
+    var normals := PackedVector3Array()
+    normals.resize(vertices.size())
+    shape[Mesh.ARRAY_NORMAL] = normals
+   if arrays[Mesh.ARRAY_TANGENT] != null:
+    var tangents := PackedFloat32Array()
+    tangents.resize(vertices.size()*4)
+    shape[Mesh.ARRAY_TANGENT] = tangents
+   shapes.append(shape)
+  mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, shapes)
+  mesh.surface_set_material(surface, shroud.mesh.surface_get_material(surface))
+ return mesh
+
+func _drape(delta: float, speed: float, twist: float) -> void:
+ if not shroud or not shroud.visible:
+  return
+ var yaw := global_rotation.y
+ var turn := angle_difference(last_yaw, yaw)
+ last_yaw = yaw
+ inertia.x += clampf(turn*5.0, -7.0, 7.0)
+ var target := Vector2(twist + 0.14*gait*sin(stride), speed*0.76 + absf(twist)*0.28)
+ var remaining := minf(delta, 0.1)
+ while remaining > 0.0:
+  var dt := minf(remaining, 0.008)
+  inertia += ((target-drift)*105.0 - inertia*15.0)*dt
+  drift += inertia*dt
+  remaining -= dt
+ var trail := clampf(drift.y, 0, 1)
+ var sway := clampf(drift.x, -1, 1)
+ var flutter := 0.09 + 0.8*trail
+ var wave := elapsed*3.0 + stride*0.63
+ # Rear envelope of the greaves. Push out immediately, settle back gradually.
+ var rear := 0.0
+ for joint in ["KneeR", "KneeL", "FootR", "FootL"]:
+  rear = maxf(rear, -rig.get_bone_global_pose(joints[joint]).origin.z)
+ var needed := rear + 0.06*flutter + 0.14*absf(sway) - 0.07 - 0.5*trail
+ clearance = maxf(needed, move_toward(clearance, 0.0, 2.8*delta))
+ shroud.set_blend_shape_value(0, trail)
+ shroud.set_blend_shape_value(1, sway)
+ shroud.set_blend_shape_value(2, flutter*cos(wave))
+ shroud.set_blend_shape_value(3, -flutter*sin(wave))
+ shroud.set_blend_shape_value(4, clearance)
+
 func _process(delta: float) -> void:
  elapsed += delta
  var speed := 0.0
  if combat:
-  speed = clampf((get_parent() as CharacterBody3D).velocity.length() / 7.5, 0, 1)
- gait = move_toward(gait, speed, 7.0 * delta)
- # Faster foot cadence matches the player's 7.5 units/sec run speed.
- stride += delta * (19.0 + 2.0 * maxf(0.0, speed - 1.0)) * gait
- swing = maxf(0.0, swing - delta)
+  speed = clampf((get_parent() as CharacterBody3D).velocity.length() / 7.5, 0, 1.35)
+ gait = move_toward(gait, minf(speed, 1.0), 7.0 * delta)
+ stride += delta * 19.0 * maxf(speed, gait)
  var breath := sin(elapsed * 1.65)
- var t := 1.0 - swing / 0.38
- var slash := sin(PI*t)
- _pose("Chest", 0.014*breath + 0.09*gait, -0.07 + 0.13*gait*sin(stride) + slash*(t-0.43)*2.3)
- _pose("Head", 0.045 + 0.021*breath, 0.08 + 0.06*sin(elapsed*0.69))
+ # Load the right shoulder, cut diagonally through center, then recover.
+ var t := attack_phase
+ var load_up := smoothstep(0.0, 0.29, t)
+ var cut := smoothstep(0.29, 0.67, t)
+ var recover := smoothstep(0.67, 1.0, t)
+ var wind := load_up-cut
+ var through := cut-recover
+ var reach := smoothstep(0.25, CONTACT, t)-smoothstep(CONTACT, 0.82, t)
+ var twist := -0.52*wind + 0.67*through
+ _pose("Chest", 0.014*breath + 0.09*gait + 0.16*reach, -0.07 + 0.13*gait*sin(stride) + twist)
+ _pose("Head", 0.045 + 0.021*breath, 0.08 + 0.06*sin(elapsed*0.69) - 0.74*twist)
  for k in ["R", "L"]:
-  var sign_side := 1.0 if k == "L" else -1.0
-  var step := sin(stride)*sign_side*gait
-  _pose("Thigh"+k, 0.62*step)
-  _pose("Knee"+k, 0.83*maxf(0, -cos(stride)*sign_side)*gait)
-  _pose("Foot"+k, -0.29*step)
-  _pose("Arm"+k, -0.32*step - (slash*1.04 if k=="R" else 0.0), 0.0, sign_side*(0.035+0.014*breath))
-  _pose("Elbow"+k, -0.1*gait - (0.26 if combat and k=="R" else 0.0))
+  var side := 1.0 if k == "L" else -1.0
+  var step := sin(stride)*side*gait
+  var bend := 0.83*maxf(0, -cos(stride)*side)*gait
+  _pose("Thigh"+k, 0.62*step - 0.38*bend)
+  _pose("Knee"+k, bend)
+  _pose("Foot"+k, -0.29*step - 0.34*bend)
+  var lift := 0.97*wind + 0.56*through + 0.44*reach if k=="R" else 0.29*wind - 0.21*through
+  var sweep := -0.28*wind + 0.72*through + 0.32*reach if k=="R" else 0.0
+  _pose("Arm"+k, -0.32*step-lift, sweep, side*(0.035+0.014*breath+0.18*wind))
+  _pose("Elbow"+k, -0.1*gait - (0.26+0.50*wind-0.21*reach if combat and k=="R" else 0.0))
  if combat:
-  _pose("Blade", -1.03+slash*0.57, -0.34+slash*(t-0.4)*3.4, -0.16)
+  var guard := Quaternion.from_euler(Vector3(-1.03, -0.34, -0.16))
+  var direction := Quaternion.from_euler(Vector3(-2.18+0.97*cut+0.31*reach+0.95*recover, -1.07+2.58*cut+0.13*reach, -0.12))
+  var hand := rig.get_bone_global_pose(joints.HandR).basis.get_rotation_quaternion()
+  rig.set_bone_pose_rotation(joints.Blade, guard.slerp(hand.inverse()*direction, wind+through))
+ _drape(delta, speed, twist)

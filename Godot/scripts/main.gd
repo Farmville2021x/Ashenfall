@@ -40,6 +40,8 @@ var gold := 0
 var kills := 0
 var attack_cooldown := 0.0
 var attack_lock := 0.0
+var pending_supports := -1
+var attack_duration := 0.38
 var spawn_cooldown := 0.0
 var enemies: Array[CharacterBody3D] = []
 var pickups: Array[Area3D] = []
@@ -220,6 +222,10 @@ func _build_outskirts() -> void:
     _town_sign(Vector3(0,1.8,89),"RETURN TO ASHENFALL  [E]")
 
 func _transition_zone(to_outskirts: bool) -> void:
+    pending_supports = -1
+    attack_lock = 0.0
+    if is_instance_valid(knight_actor):
+        knight_actor.attack_phase = 1.0
     in_outskirts = to_outskirts
     player.position = ASHEN_OUTSKIRTS if to_outskirts else ACT_ONE_SPAWN
     move_target = player.position
@@ -1109,6 +1115,11 @@ func _physics_process(delta: float) -> void:
         return
     attack_cooldown = maxf(0.0, attack_cooldown - delta)
     attack_lock = maxf(0.0, attack_lock - delta)
+    if is_instance_valid(knight_actor) and knight_actor.attack_phase < 1.0:
+        knight_actor.attack_phase = 1.0 - attack_lock / attack_duration
+        if pending_supports >= 0 and knight_actor.attack_phase >= Knight.CONTACT:
+            _resolve_attack(pending_supports)
+            pending_supports = -1
     for i in range(5):
         skill_cooldowns[i] = maxf(0.0, skill_cooldowns[i] - delta)
     if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
@@ -1189,7 +1200,13 @@ func _attack(supports: int, pace: float) -> void:
     attack_lock = attack_cooldown
     player.velocity = Vector3.ZERO
     if is_instance_valid(knight_actor):
-        knight_actor.swing = attack_cooldown
+        attack_duration = attack_cooldown
+        knight_actor.attack_phase = 0.0
+        pending_supports = supports
+        return
+    _resolve_attack(supports)
+
+func _resolve_attack(supports: int) -> void:
     var forward := -player.global_transform.basis.z
     for enemy in enemies.duplicate():
         if not is_instance_valid(enemy):

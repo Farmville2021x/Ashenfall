@@ -1,13 +1,11 @@
 # Ashenfall Launcher
 
-Windows Forms launcher targeting .NET 8. It checks the latest GitHub Release for `Farmville2021x/Ashenfall`, downloads the game ZIP, verifies its SHA-256 using `SHA256SUMS.txt`, installs under `%LocalAppData%\Ashenfall\Game`, then starts `Ashenfall.exe`.
+Windows launcher source: `Launcher/AshenfallLauncher/`.
 
-## Build on Windows
-```powershell
-dotnet publish .\AshenfallLauncher\AshenfallLauncher.csproj -c Release -r win-x64 --self-contained true /p:PublishSingleFile=true
-```
-The executable is in `AshenfallLauncher\bin\Release\net8.0-windows\win-x64\publish\`.
+The standalone `AshenfallLauncher.exe` is compiled automatically by the **Ashenfall launcher Windows** GitHub Actions workflow. Download the `AshenfallLauncher-Windows` artifact from a successful workflow run once, extract it, and keep `AshenfallLauncher.exe` anywhere convenient.
 
-A release must attach exactly one Windows game ZIP and `SHA256SUMS.txt`. The ZIP must contain `Ashenfall.exe` at its root (or one top-level directory below it). The launcher refuses to install a release without a matching checksum.
+Click **Check / Play** in the launcher. It checks the newest GitHub Release for `Ashenfall-Windows-x64.zip` and `SHA256SUMS.txt`, verifies the archive checksum, and installs the game under `%LOCALAPPDATA%\\Ashenfall\\Game`. Future releases are downloaded and installed automatically before launching.
 
-This is an unsigned early launcher prototype; Windows SmartScreen may warn until a code-signing certificate is used.
+Game releases are produced by the **Godot Windows build** workflow on pushes to `main`. Both the launcher and release builds must succeed for this flow to work.
+
+The launcher updates the *game*, not itself. It currently downloads complete game archives rather than binary deltas, so updates still transfer the latest game in the background. The player does not need to manually download or extract each new version.

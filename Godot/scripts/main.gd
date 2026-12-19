@@ -42,6 +42,10 @@ var name_edit: LineEdit
 var selection_stage: Node3D
 var selection_camera: Camera3D
 var selection_models: Array = []
+const Knight := preload("res://scripts/dreadknight_model.gd")
+var knight_actor: Knight
+var knight_preview: Knight
+var portrait := false
 
 
 func _ready() -> void:
@@ -70,7 +74,7 @@ func _box(parent: Node3D, pos: Vector3, size: Vector3, mat: Material) -> MeshIns
     var box := BoxMesh.new()
     box.size = size
     mesh.mesh = box
-    mesh.material = mat
+    mesh.material_override = mat
     mesh.position = pos
     parent.add_child(mesh)
     return mesh
@@ -111,7 +115,7 @@ func _make_body(color: Color, radius: float) -> CharacterBody3D:
     capsule.radius = radius
     capsule.height = 1.4
     mesh.mesh = capsule
-    mesh.material = _material(color)
+    mesh.material_override = _material(color)
     mesh.position.y = 0.7
     body.add_child(mesh)
     var collision := CollisionShape3D.new()
@@ -298,7 +302,7 @@ func _stage_limb(parent: Node3D, from: Vector3, to: Vector3, thickness: float, t
  mesh.bottom_radius = thickness * 1.15
  mesh.height = from.distance_to(to)
  piece.mesh = mesh
- piece.material = _material(tint)
+ piece.material_override = _material(tint)
  piece.position = (from + to) * 0.5
  piece.quaternion = Quaternion(Vector3.UP, (to - from).normalized())
  parent.add_child(piece)
@@ -337,13 +341,31 @@ func _build_selection_stage() -> void:
   var figure := Node3D.new()
   figure.position = Vector3((float(i) - 2.5) * 1.95, 0, -1.2 + absf(float(i) - 2.5) * 0.28)
   selection_stage.add_child(figure)
+  if i == 0:
+   knight_preview = Knight.new()
+   knight_preview.rotation.y = 0.41
+   figure.add_child(knight_preview)
+   var rim := OmniLight3D.new()
+   rim.position = Vector3(-1.2, 3.1, -0.85)
+   rim.light_color = Color("#a9d5ff")
+   rim.light_energy = 3.4
+   rim.omni_range = 4.2
+   figure.add_child(rim)
+   var key := OmniLight3D.new()
+   key.position = Vector3(0.85, 2.85, 1.65)
+   key.light_color = Color("#ffead5")
+   key.light_energy = 3.3
+   key.omni_range = 4.3
+   figure.add_child(key)
+   selection_models.append(figure)
+   continue
   var cloth: Color = palette[i]
   var skin := Color("#887267") if i != 4 else Color("#aaa29a")
   var torso := MeshInstance3D.new()
   var chest := BoxMesh.new()
-  chest.size = Vector3(0.85 if i == 0 or i == 5 else 0.67, 0.94, 0.4)
+  chest.size = Vector3(0.85 if i == 5 else 0.67, 0.94, 0.4)
   torso.mesh = chest
-  torso.material = _material(cloth)
+  torso.material_override = _material(cloth)
   torso.position.y = 1.42
   figure.add_child(torso)
   var head := MeshInstance3D.new()
@@ -351,7 +373,7 @@ func _build_selection_stage() -> void:
   face.radius = 0.23
   face.height = 0.49
   head.mesh = face
-  head.material = _material(skin)
+  head.material_override = _material(skin)
   head.position = Vector3(0, 2.19, 0)
   figure.add_child(head)
   _stage_piece(figure, Vector3(0, 0.94, 0), Vector3(0.7, 0.18, 0.38), cloth.darkened(0.35))
@@ -359,23 +381,12 @@ func _build_selection_stage() -> void:
    _stage_limb(figure, Vector3(float(side) * 0.23, 1.0, 0), Vector3(float(side) * 0.27, 0.14, 0.04), 0.14, cloth.darkened(0.3))
    _stage_limb(figure, Vector3(float(side) * 0.45, 1.75, 0), Vector3(float(side) * 0.54, 0.96, 0.1), 0.12, skin)
    _stage_piece(figure, Vector3(float(side) * 0.28, 0.14, 0.14), Vector3(0.32, 0.25, 0.57), iron)
-  if i == 0:
-   _stage_piece(figure, Vector3(0, 2.43, 0), Vector3(0.55, 0.26, 0.53), iron)
-   for side in [-1, 1]:
-    _stage_piece(figure, Vector3(float(side) * 0.5, 1.76, 0), Vector3(0.43, 0.27, 0.52), iron)
-  elif i == 1:
+  if i == 1:
    _stage_piece(figure, Vector3(0, 2.38, 0.08), Vector3(0.6, 0.2, 0.56), cloth.darkened(0.45))
   elif i == 2 or i == 4:
    _stage_piece(figure, Vector3(0, 0.62, 0), Vector3(0.76, 1.1, 0.42), cloth)
   elif i == 5:
    _stage_piece(figure, Vector3(0, 1.6, 0.25), Vector3(0.7, 0.13, 0.15), Color("#8b3d35"))
-  if i == 0:
-   # Swap only the Dreadknight mannequin for the modular 3D prototype.
-   for child in figure.get_children():
-    child.queue_free()
-   var dreadknight := Node3D.new()
-   dreadknight.set_script(load("res://scripts/dreadknight_model.gd"))
-   figure.add_child(dreadknight)
   selection_models.append(figure)
  for x in [-6.8, 6.8]:
   var torch := OmniLight3D.new()
@@ -402,11 +413,31 @@ func _focus_selection(index: int) -> void:
  for i in range(selection_models.size()):
   var figure: Node3D = selection_models[i]
   figure.scale = Vector3.ONE * (1.08 if i == index else 1.0)
- if is_instance_valid(selection_camera):
-  var target := (float(index) - 2.5) * 1.95
-  var tween := create_tween()
-  tween.tween_property(selection_camera, "position", selection_stage.position + Vector3(target * 0.58, 2.45, 6.4), 0.45)
-  selection_camera.look_at(selection_stage.position + Vector3(target, 1.4, -1.0))
+ if not is_instance_valid(selection_camera):
+  return
+ var chosen: Node3D = selection_models[index]
+ for other in selection_models:
+  other.visible = other == chosen
+ var close := index == 0 and portrait
+ var height := 0.99 if close else 3.19
+ var distance := 3.95
+ var aspect := get_viewport().get_visible_rect().size.aspect()
+ selection_camera.fov = rad_to_deg(2.0*atan(height/(2.0*distance)))
+ selection_camera.global_position = chosen.global_position + Vector3(-height*aspect*0.22, 2.31 if close else 1.39, distance)
+ selection_camera.rotation = Vector3.ZERO
+ if index == 0:
+  knight_preview.rotation.y = -0.29
+ for key in ["Armor", "Zoom", "Turn"]:
+  var control := screen_root.get_node_or_null("Choices/"+key) as Control
+  if control:
+   control.visible = index == 0
+
+func _zoom_knight() -> void:
+ portrait = not portrait
+ _focus_selection(0)
+
+func _turn_knight() -> void:
+ knight_preview.rotate_y(PI/4.0)
 
 func _show_character_screen() -> void:
  menu_open = true
@@ -452,29 +483,39 @@ func _show_creation() -> void:
  bg.color = Color("#10141d44")
  screen_root.add_child(bg)
  bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
- _make_label(screen_root, "CREATE YOUR EXILE", Rect2(70, 35, 850, 65), 36)
- _make_label(screen_root, "All weapons, armor and skills are available to every class.", Rect2(70, 100, 1000, 40), 19)
+ var panel := Control.new()
+ panel.position = Vector2(26, 24)
+ var viewport_size := get_viewport().get_visible_rect().size
+ panel.scale = Vector2.ONE * minf(viewport_size.x * 0.46 / 490.0, (viewport_size.y-48.0)/535.0)
+ screen_root.add_child(panel)
+ panel.name = "Choices"
+ _make_label(panel, "CREATE YOUR EXILE", Rect2(0, 0, 460, 58), 34)
  name_edit = LineEdit.new()
  name_edit.placeholder_text = "Character name"
  name_edit.max_length = 24
- name_edit.position = Vector2(70, 155)
- name_edit.size = Vector2(430, 44)
- screen_root.add_child(name_edit)
- class_pick = 0
- _focus_selection(class_pick)
+ name_edit.position = Vector2(0, 75)
+ name_edit.size = Vector2(454, 46)
+ panel.add_child(name_edit)
  for i in range(6):
   var choice := i
-  _make_button(screen_root, CLASSES[i], Rect2(70 + (i % 3) * 335, 230 + (i / 3) * 75, 315, 58), func() -> void: _choose_class(choice))
- _make_label(screen_root, "SELECTED: " + CLASSES[class_pick], Rect2(70, 400, 900, 45), 23).name = "SelectedClass"
- _make_button(screen_root, "BEGIN JOURNEY", Rect2(70, 480, 290, 60), _create_character)
- _make_button(screen_root, "BACK", Rect2(380, 480, 160, 60), _show_character_screen)
+  _make_button(panel, CLASSES[i], Rect2((i%2)*232, 145+(i/2)*62, 222, 52), func() -> void: _choose_class(choice))
+ _make_label(panel, "", Rect2(0, 340, 470, 40), 17).name = "SelectedClass"
+ var gear := _make_button(panel, "Hide gear", Rect2(0,396,145,40),func() -> void: knight_preview.show_gear(not (panel.get_node("Armor") as Button).button_pressed))
+ gear.name = "Armor"
+ gear.toggle_mode = true
+ _make_button(panel, "Zoom", Rect2(155,396,145,40),_zoom_knight).name = "Zoom"
+ _make_button(panel, "Turn", Rect2(310,396,144,40),_turn_knight).name = "Turn"
+ _make_button(panel, "BEGIN JOURNEY", Rect2(0,470,285,58), _create_character)
+ _make_button(panel, "BACK", Rect2(297,470,157,58), _show_character_screen)
+ portrait = false
+ _choose_class(0)
 
 func _choose_class(index: int) -> void:
  class_pick = index
  _focus_selection(index)
- var label := screen_root.get_node_or_null("SelectedClass") as Label
+ var label := screen_root.get_node_or_null("Choices/SelectedClass") as Label
  if label != null:
-  label.text = "SELECTED: " + CLASSES[index] + "  |  STR %d  DEX %d  INT %d" % BASE_STATS[index]
+  label.text = CLASSES[index] + "  |  STR %d  DEX %d  INT %d" % BASE_STATS[index]
 
 func _create_character() -> void:
  var title := name_edit.text.strip_edges()
@@ -497,6 +538,15 @@ func _enter_character() -> void:
  passive_points = maxi(0, level - 1 - allocated.size())
  hp = 100
  _apply_passives()
+ if int(entry.get("class",0)) == 0:
+  for node in player.get_children():
+   if node is MeshInstance3D:
+    node.hide()
+  knight_actor = Knight.new()
+  knight_actor.combat = true
+  knight_actor.scale = Vector3.ONE * 0.72
+  knight_actor.rotation.y = PI
+  player.add_child(knight_actor)
  player.name = str(entry.get("name", "Wanderer"))
  menu_open = false
  screen_layer.queue_free()
@@ -605,7 +655,7 @@ func _spawn_gold(pos: Vector3) -> void:
     sphere.radius = 0.24
     sphere.height = 0.48
     mesh.mesh = sphere
-    mesh.material = _material(Color("#f6c35b"), true)
+    mesh.material_override = _material(Color("#f6c35b"), true)
     mesh.position.y = 0.3
     area.add_child(mesh)
     area.position = pos
@@ -686,6 +736,8 @@ func _update_camera(delta: float) -> void:
 
 func _attack() -> void:
     attack_cooldown = 0.38
+    if is_instance_valid(knight_actor):
+        knight_actor.swing = attack_cooldown
     var forward := -player.global_transform.basis.z
     for enemy in enemies.duplicate():
         if not is_instance_valid(enemy):

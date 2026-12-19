@@ -11,6 +11,7 @@ var xp := 0
 var gold := 0
 var kills := 0
 var attack_cooldown := 0.0
+var attack_lock := 0.0
 var spawn_cooldown := 0.0
 var enemies: Array[CharacterBody3D] = []
 var pickups: Array[Area3D] = []
@@ -696,19 +697,23 @@ func _physics_process(delta: float) -> void:
     if Input.is_key_pressed(KEY_A): direction.x -= 1
     if Input.is_key_pressed(KEY_D): direction.x += 1
     direction = direction.normalized()
-    player.velocity = direction * (7.5 + move_bonus)
+    attack_cooldown = maxf(0.0, attack_cooldown - delta)
+    attack_lock = maxf(0.0, attack_lock - delta)
+    # PoE1-style stationary attacks: stop immediately and commit to the swing.
+    # Holding attack repeats on cooldown; movement resumes after the strike.
+    if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and attack_cooldown <= 0.0:
+        _aim_at_mouse()
+        _attack()
+    player.velocity = Vector3.ZERO if attack_lock > 0.0 else direction * (7.5 + move_bonus)
     player.move_and_slide()
     player.position.x = clampf(player.position.x, -22, 22)
     player.position.z = clampf(player.position.z, -22, 22)
     _aim_at_mouse()
     _update_camera(delta)
-    attack_cooldown = maxf(0, attack_cooldown - delta)
     spawn_cooldown -= delta
     if spawn_cooldown <= 0:
         spawn_cooldown = 3.0
         _spawn_enemy()
-    if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and attack_cooldown <= 0:
-        _attack()
     for enemy in enemies.duplicate():
         if not is_instance_valid(enemy):
             continue
@@ -754,6 +759,8 @@ func _update_camera(delta: float) -> void:
 
 func _attack() -> void:
     attack_cooldown = 0.38
+    attack_lock = 0.38
+    player.velocity = Vector3.ZERO
     if is_instance_valid(knight_actor):
         knight_actor.swing = attack_cooldown
     var forward := -player.global_transform.basis.z

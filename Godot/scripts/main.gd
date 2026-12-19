@@ -407,11 +407,11 @@ func _focus_selection(index: int) -> void:
  for other in selection_models:
   other.visible = other == chosen
  var close := index == 0 and portrait
- var height := 0.99 if close else 3.19
- var distance := 3.95
+ var height := 0.91 if close else (2.99 if index == 0 else 3.19)
+ var distance := 7.5 if index == 0 and not close else 3.95
  var aspect := get_viewport().get_visible_rect().size.aspect()
  selection_camera.fov = rad_to_deg(2.0*atan(height/(2.0*distance)))
- selection_camera.global_position = chosen.global_position + Vector3(-height*aspect*0.22, 2.31 if close else 1.39, distance)
+ selection_camera.global_position = chosen.global_position + Vector3(-height*aspect*0.22, 2.29 if close else (1.31 if index == 0 else 1.39), distance)
  selection_camera.rotation = Vector3.ZERO
  if index == 0:
   knight_preview.rotation.y = -0.29
@@ -613,7 +613,7 @@ func _setup_player() -> void:
 func _setup_camera() -> void:
     camera = Camera3D.new()
     camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-    camera.size = 11.5
+    camera.size = 10.4
     camera.rotation_degrees = Vector3(-55, 0, 0)
     camera.current = true
     add_child(camera)

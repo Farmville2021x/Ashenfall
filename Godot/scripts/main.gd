@@ -739,11 +739,11 @@ func _physics_process(delta: float) -> void:
     if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
         move_target = _mouse_ground()
         moving_to_target = true
-    var offset := move_target - player.position
-    offset.y = 0.0
-    if moving_to_target and offset.length() < 0.24:
+    var move_delta := move_target - player.position
+    move_delta.y = 0.0
+    if moving_to_target and move_delta.length() < 0.24:
         moving_to_target = false
-    player.velocity = offset.normalized() * (7.5 + move_bonus) if moving_to_target and attack_lock <= 0.0 else Vector3.ZERO
+    player.velocity = move_delta.normalized() * (7.5 + move_bonus) if moving_to_target and attack_lock <= 0.0 else Vector3.ZERO
     player.move_and_slide()
     player.position.x = clampf(player.position.x, -22, 22)
     player.position.z = clampf(player.position.z, -22, 22)

@@ -95,7 +95,7 @@ public sealed class LauncherForm : Form {
    using var doc=JsonDocument.Parse(await response.Content.ReadAsStringAsync());
    var items=doc.RootElement.EnumerateArray().Take(5).Select(x=>
     (x.GetProperty("name").GetString()??"Ashenfall Update")+"  •  "+x.GetProperty("published_at").GetString()?.Substring(0,10)).ToArray();
-   overlayBody.Text=items.Length>0?string.Join("\\n\\n",items):"The chronicles are quiet. New announcements will appear here.";
+   overlayBody.Text=items.Length>0?string.Join("\n\n",items):"The chronicles are quiet. New announcements will appear here.";
   }catch{overlayBody.Text="Unable to load news. Your game can still be played.";}
  }
  async Task ShowPatchNotes(){
@@ -105,11 +105,11 @@ public sealed class LauncherForm : Form {
    using var doc=JsonDocument.Parse(await response.Content.ReadAsStringAsync());
    var latest=doc.RootElement.EnumerateArray().FirstOrDefault(x=>x.GetProperty("tag_name").GetString()?.StartsWith("build-")==true);
    overlayBody.Text=latest.ValueKind==JsonValueKind.Undefined?"No game patch notes published yet.":
-    (latest.GetProperty("name").GetString()??"Latest Build")+"\\n\\n"+(latest.GetProperty("body").GetString()??"No patch notes provided.");
+    (latest.GetProperty("name").GetString()??"Latest Build")+"\n\n"+(latest.GetProperty("body").GetString()??"No patch notes provided.");
   }catch{overlayBody.Text="Patch notes are temporarily unavailable.";}
  }
  void ShowSettings(){
-  ShowOverlay("THE FORGE  /  SETTINGS","Launcher preferences\\n\\nChanges are saved automatically.");
+  ShowOverlay("THE FORGE  /  SETTINGS","Launcher preferences\n\nChanges are saved automatically.");
   animationToggle.Location=new Point(24,163);
   overlay.Controls.Add(animationToggle);animationToggle.BringToFront();
   animationToggle.Visible=true;

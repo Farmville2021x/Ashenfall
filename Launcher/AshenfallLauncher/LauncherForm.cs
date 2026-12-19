@@ -8,6 +8,7 @@ namespace AshenfallLauncher;
 public sealed class LauncherForm : Form {
  const string Api="https://api.github.com/repos/Farmville2021x/Ashenfall/releases/latest";
  const string ExeName="Ashenfall.exe";
+ const string ReleasesApi="https://api.github.com/repos/Farmville2021x/Ashenfall/releases?per_page=30";
  static readonly HttpClient Http=CreateHttp();
  readonly string install=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Ashenfall","Game");
  readonly Label status=new(){AutoSize=true,Text="Ready."};
@@ -19,13 +20,16 @@ public sealed class LauncherForm : Form {
   var title=new Label{Text="ASHENFALL",Font=new Font("Segoe UI",22,FontStyle.Bold),AutoSize=true,ForeColor=Color.Gainsboro,Left=24,Top=20};
   status.Left=26;status.Top=83;progress.Left=26;progress.Top=112;action.Left=316;action.Top=145;action.Click+=async(_,_)=>await UpdateAndLaunch();
   Controls.AddRange([title,status,progress,action]);
+  Shown+=async(_,_)=>await CheckLauncherUpdate();
  }
  async Task UpdateAndLaunch(){
   action.Enabled=false;progress.Value=0;
   try{
    status.Text="Checking latest release...";
-   using var response=await Http.GetAsync(Api);response.EnsureSuccessStatusCode();
-   using var doc=JsonDocument.Parse(await response.Content.ReadAsStringAsync());var release=doc.RootElement;
+   using var response=await Http.GetAsync(ReleasesApi);response.EnsureSuccessStatusCode();
+   using var doc=JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+   var release=doc.RootElement.EnumerateArray().FirstOrDefault(x=>x.GetProperty("tag_name").GetString()?.StartsWith("build-")==true);
+   if(release.ValueKind==JsonValueKind.Undefined)throw new InvalidOperationException("No game release is available yet.");
    string version=(release.GetProperty("tag_name").GetString()??"").TrimStart('v');
    var assets=release.GetProperty("assets").EnumerateArray().ToList();
    var zip=assets.FirstOrDefault(a=>(a.GetProperty("name").GetString()??"").Equals("Ashenfall-Windows-x64.zip",StringComparison.OrdinalIgnoreCase));
@@ -55,6 +59,55 @@ public sealed class LauncherForm : Form {
   }catch(Exception ex){status.Text="Update failed.";MessageBox.Show(this,ex.Message,"Ashenfall Launcher",MessageBoxButtons.OK,MessageBoxIcon.Error);}
   finally{action.Enabled=true;action.Text="Check / Play";}
  }
+ async Task CheckLauncherUpdate(){
+  try{
+   using var response=await Http.GetAsync(ReleasesApi);
+   response.EnsureSuccessStatusCode();
+   using var doc=JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+   var release=doc.RootElement.EnumerateArray().FirstOrDefault(x=>x.GetProperty("tag_name").GetString()?.StartsWith("launcher-")==true);
+   if(release.ValueKind==JsonValueKind.Undefined)return;
+   var assets=release.GetProperty("assets").EnumerateArray().ToList();
+   var exe=assets.FirstOrDefault(x=>x.GetProperty("name").GetString()=="AshenfallLauncher.exe");
+   var sums=assets.FirstOrDefault(x=>x.GetProperty("name").GetString()=="LAUNCHER-SHA256SUMS.txt");
+   if(exe.ValueKind==JsonValueKind.Undefined||sums.ValueKind==JsonValueKind.Undefined)return;
+   string current=Environment.ProcessPath??Application.ExecutablePath;
+   if(!File.Exists(current))return;
+   string sumsText=await Http.GetStringAsync(sums.GetProperty("browser_download_url").GetString()!);
+   string expected=FindHash(sumsText,"AshenfallLauncher.exe");
+   await using(var stream=File.OpenRead(current)){
+    string actual=Convert.ToHexString(await SHA256.HashDataAsync(stream));
+    if(string.Equals(expected,actual,StringComparison.OrdinalIgnoreCase))return;
+   }
+   status.Text="Updating launcher...";
+   string temp=Path.Combine(Path.GetTempPath(),"AshenfallLauncher-"+Guid.NewGuid().ToString("N")+".exe");
+   await Download(exe.GetProperty("browser_download_url").GetString()!,temp);
+   await using(var stream=File.OpenRead(temp)){
+    string actual=Convert.ToHexString(await SHA256.HashDataAsync(stream));
+    if(!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(expected),Convert.FromHexString(actual)))
+     throw new InvalidOperationException("Launcher update checksum mismatch.");
+   }
+   // A running Windows executable cannot replace itself. A detached updater
+   // waits for this process to exit, swaps the verified file, and restarts it.
+   string script=Path.Combine(Path.GetTempPath(),"ashenfall-update-"+Guid.NewGuid().ToString("N")+".ps1");
+   string Quote(string v)=>"'"+v.Replace("'","''")+"'";
+   string scriptText="$ErrorActionPreference = 'Stop'\n"+
+    "$target = "+Quote(current)+"\n"+
+    "$source = "+Quote(temp)+"\n"+
+    "$pidToWait = "+Environment.ProcessId+"\n"+
+    "try { Wait-Process -Id $pidToWait -ErrorAction SilentlyContinue } catch {}\n"+
+    "for ($i=0; $i -lt 30; $i++) { try { Move-Item -LiteralPath $source -Destination $target -Force -ErrorAction Stop; Start-Process -FilePath $target -WorkingDirectory (Split-Path $target); exit 0 } catch { Start-Sleep -Seconds 1 } }\n";
+   await File.WriteAllTextAsync(script,scriptText);
+   Process.Start(new ProcessStartInfo("powershell.exe"){
+    Arguments="-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "+QuoteArg(script),
+    UseShellExecute=false,CreateNoWindow=true
+   });
+   Close();
+  }catch(Exception ex){
+   status.Text="Launcher update unavailable; current launcher still works.";
+   Debug.WriteLine("Launcher self-update: "+ex);
+  }
+ }
+ static string QuoteArg(string value)=>"\\\""+value.Replace("\\\"","\\\\\\\"")+"\\\"";
  async Task Download(string url,string path){
   // Keep a partial download so a dropped connection does not restart from zero.
   string partial=path+".partial";

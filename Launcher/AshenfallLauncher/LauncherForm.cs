@@ -263,9 +263,10 @@ public sealed class LauncherForm : Form {
   }
  }
  async Task Download(string url,string path){
-  // Use eight independent HTTP range requests when supported; retain completed
-  // chunk files between attempts, and fall back to the resumable downloader.
-  const int chunks=8;
+  // Bounded work queue: eight workers continuously claim 4 MiB ranges.
+  // Finished ranges are persisted and verified by final release SHA256.
+  const int workers=8;
+  const long chunkSize=4L*1024*1024;
   long total=0;
   try{
    using var probe=new HttpRequestMessage(HttpMethod.Get,url);
@@ -275,76 +276,101 @@ public sealed class LauncherForm : Form {
       reply.Content.Headers.ContentRange?.From==0 &&
       reply.Content.Headers.ContentRange?.To==0)
     total=reply.Content.Headers.ContentRange.Length??0;
-  }catch(Exception ex){Debug.WriteLine("Parallel download probe: "+ex.Message);}
-  if(total<8*1048576){await DownloadSingle(url,path);return;}
-  string[] parts=Enumerable.Range(0,chunks).Select(i=>path+".part"+i).ToArray();
-  long[] sizes=new long[chunks],received=new long[chunks];
-  for(int i=0;i<chunks;i++){
-   long from=total*i/chunks,to=total*(i+1)/chunks-1;
-   sizes[i]=to-from+1;
-   received[i]=File.Exists(parts[i])?new FileInfo(parts[i]).Length:0;
-   if(received[i]>sizes[i]){File.Delete(parts[i]);received[i]=0;}
+  }catch(Exception ex){Debug.WriteLine("Range probe: "+ex.Message);}
+  if(total<chunkSize*2){await DownloadSingle(url,path);return;}
+  int count=checked((int)((total+chunkSize-1)/chunkSize));
+  // Include the download identity in the cache directory so an older release
+  // can never silently supply chunks for a different game archive.
+  string identity=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(url+"|"+total)))[..16];
+  string directory=path+".chunks-"+identity;
+  Directory.CreateDirectory(directory);
+  long[] completed=new long[count];
+  for(int i=0;i<count;i++){
+   long expected=Math.Min(chunkSize,total-(long)i*chunkSize);
+   string part=Path.Combine(directory,i.ToString("D6")+".part");
+   if(File.Exists(part)){
+    if(new FileInfo(part).Length==expected)completed[i]=expected;
+    else File.Delete(part);
+   }
   }
-  long previous=received.Sum();
-  var watch=Stopwatch.StartNew();
-  long lastTick=0;
-  var progressReport=new Progress<(long Done,double Speed)>(p=>ShowDownloadProgress(p.Done,total,p.Speed));
+  long initialCompleted=completed.Sum();
+  long networkBytes=0;
+  var clock=Stopwatch.StartNew();
+  long lastReport=0;
+  long lastNetwork=0;
+  int next=-1;
+  var report=new Progress<(long Done,double Speed)>(p=>ShowDownloadProgress(p.Done,total,p.Speed));
   using var cancellation=new CancellationTokenSource();
   try{
-   await Task.WhenAll(Enumerable.Range(0,chunks).Select(async i=>{
-    long from=total*i/chunks,to=total*(i+1)/chunks-1;
-    if(received[i]==sizes[i])return;
-    for(int attempt=0;attempt<4;attempt++){
-     cancellation.Token.ThrowIfCancellationRequested();
-     try{
-      using var request=new HttpRequestMessage(HttpMethod.Get,url);
-      request.Headers.Range=new RangeHeaderValue(from+received[i],to);
-      using var response=await Http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,cancellation.Token);
-      if(response.StatusCode!=System.Net.HttpStatusCode.PartialContent ||
-         response.Content.Headers.ContentRange?.From!=from+received[i] ||
-         response.Content.Headers.ContentRange?.To!=to ||
-         response.Content.Headers.ContentRange?.Length!=total)
-       throw new NotSupportedException("Server did not honor the requested byte range.");
-      await using var input=await response.Content.ReadAsStreamAsync(cancellation.Token);
-      await using var output=new FileStream(parts[i],FileMode.Append,FileAccess.Write,FileShare.None,65536,true);
-      byte[] buffer=new byte[65536];
-      int n;
-      while((n=await input.ReadAsync(buffer,cancellation.Token))>0){
-       await output.WriteAsync(buffer.AsMemory(0,n),cancellation.Token);
-       Interlocked.Add(ref received[i],n);
-       long now=watch.ElapsedMilliseconds;
-       if(now-Interlocked.Read(ref lastTick)>300){
-        Interlocked.Exchange(ref lastTick,now);
-        long done=received.Sum();
-        double seconds=Math.Max(watch.Elapsed.TotalSeconds,0.001);
-        ((IProgress<(long Done,double Speed)>)progressReport).Report((done,(done-previous)/1048576d/seconds));
+   await Task.WhenAll(Enumerable.Range(0,workers).Select(async worker=>{
+    while(true){
+     int i=Interlocked.Increment(ref next);
+     if(i>=count)return;
+     if(completed[i]>0)continue;
+     long from=(long)i*chunkSize;
+     long to=Math.Min(total-1,from+chunkSize-1);
+     string part=Path.Combine(directory,i.ToString("D6")+".part");
+     string temp=part+".tmp";
+     for(int attempt=0;attempt<5;attempt++){
+      cancellation.Token.ThrowIfCancellationRequested();
+      try{
+       if(File.Exists(temp))File.Delete(temp);
+       using var request=new HttpRequestMessage(HttpMethod.Get,url);
+       request.Headers.Range=new RangeHeaderValue(from,to);
+       using var response=await Http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,cancellation.Token);
+       if(response.StatusCode!=System.Net.HttpStatusCode.PartialContent ||
+          response.Content.Headers.ContentRange?.From!=from ||
+          response.Content.Headers.ContentRange?.To!=to ||
+          response.Content.Headers.ContentRange?.Length!=total)
+        throw new NotSupportedException("HTTP server does not support reliable byte ranges.");
+       await using(var input=await response.Content.ReadAsStreamAsync(cancellation.Token))
+       await using(var output=new FileStream(temp,FileMode.Create,FileAccess.Write,FileShare.None,131072,true)){
+        byte[] buffer=new byte[131072];
+        int n;
+        while((n=await input.ReadAsync(buffer,cancellation.Token))>0){
+         await output.WriteAsync(buffer.AsMemory(0,n),cancellation.Token);
+         Interlocked.Add(ref networkBytes,n);
+         long now=clock.ElapsedMilliseconds;
+         long prior=Interlocked.Read(ref lastReport);
+         if(now-prior>=500 && Interlocked.CompareExchange(ref lastReport,now,prior)==prior){
+          long downloaded=Interlocked.Read(ref networkBytes);
+          long before=Interlocked.Exchange(ref lastNetwork,downloaded);
+          double speed=(downloaded-before)/1048576d/Math.Max((now-prior)/1000d,0.001);
+          long done=initialCompleted+downloaded;
+          ((IProgress<(long Done,double Speed)>)report).Report((Math.Min(total,done),speed));
+         }
+        }
        }
+       if(new FileInfo(temp).Length!=to-from+1)throw new IOException("Incomplete chunk "+i);
+       File.Move(temp,part,true);
+       Interlocked.Exchange(ref completed[i],to-from+1);
+       break;
+      }catch(NotSupportedException){throw;}
+      catch(Exception ex) when(attempt<4 && !cancellation.IsCancellationRequested){
+       Debug.WriteLine("Range "+i+" retry "+(attempt+1)+": "+ex.Message);
+       await Task.Delay(600*(attempt+1),cancellation.Token);
       }
-      if(received[i]!=sizes[i])throw new IOException("Incomplete download chunk.");
-      return;
-     }catch(NotSupportedException){throw;}
-     catch(Exception ex) when(attempt<3 && !cancellation.IsCancellationRequested){
-      Debug.WriteLine("Chunk retry "+i+": "+ex.Message);
-      await Task.Delay(1000*(attempt+1),cancellation.Token);
      }
     }
    }));
-   for(int i=0;i<chunks;i++)if(received[i]!=sizes[i])throw new IOException("Incomplete chunk "+i);
    string combined=path+".assembling";
    await using(var output=new FileStream(combined,FileMode.Create,FileAccess.Write,FileShare.None,1048576,true)){
-    foreach(string part in parts){
+    for(int i=0;i<count;i++){
+     string part=Path.Combine(directory,i.ToString("D6")+".part");
+     if(!File.Exists(part))throw new IOException("Missing chunk "+i);
      await using var input=File.OpenRead(part);
      await input.CopyToAsync(output);
     }
    }
-   if(new FileInfo(combined).Length!=total)throw new IOException("Assembled file size mismatch.");
+   if(new FileInfo(combined).Length!=total)throw new IOException("Assembled archive size mismatch.");
    File.Move(combined,path,true);
-   foreach(string part in parts)File.Delete(part);
+   Directory.Delete(directory,true);
    ShowDownloadProgress(total,total,0);
+   downloadSpeed.Text="COMPLETE";
   }catch(Exception ex){
    cancellation.Cancel();
    Debug.WriteLine("Parallel download fallback: "+ex);
-   status.Text="Parallel download unavailable; switching to single connection...";
+   status.Text="Switching to resumable single connection...";
    await DownloadSingle(url,path);
   }
  }

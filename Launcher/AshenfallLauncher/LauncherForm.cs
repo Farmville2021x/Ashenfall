@@ -1,3 +1,4 @@
+using System.Drawing.Drawing2D;
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Net.Http.Headers;
@@ -11,16 +12,90 @@ public sealed class LauncherForm : Form {
  const string ReleasesApi="https://api.github.com/repos/Farmville2021x/Ashenfall/releases?per_page=30";
  static readonly HttpClient Http=CreateHttp();
  readonly string install=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Ashenfall","Game");
- readonly Label status=new(){AutoSize=true,Text="Ready."};
- readonly ProgressBar progress=new(){Width=440,Height=18};
- readonly Button action=new(){Text="Check for updates",Width=160,Height=38};
- static HttpClient CreateHttp(){var c=new HttpClient();c.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("AshenfallLauncher","0.2"));return c;}
+ readonly Label status=new(){AutoSize=false,Text="SYSTEM READY  •  AWAITING COMMAND",TextAlign=ContentAlignment.MiddleLeft};
+ readonly ProgressBar progress=new(){Width=562,Height=8,Style=ProgressBarStyle.Continuous};
+ readonly Button action=new(){Text="▶   ENTER ASHENFALL",Width=252,Height=58,FlatStyle=FlatStyle.Flat,Cursor=Cursors.Hand};
+ readonly Label build=new(){Text="WINDOWS  •  LIVE BUILD",AutoSize=true};
+ readonly Label footer=new(){Text="ASHENFALL  /  GATEWAY CLIENT                                      EST. 2026",AutoSize=true};
+ static HttpClient CreateHttp(){var c=new HttpClient();c.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("AshenfallLauncher","0.4"));return c;}
  public LauncherForm(){
-  Text="Ashenfall Launcher";Width=520;Height=230;FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;StartPosition=FormStartPosition.CenterScreen;BackColor=Color.FromArgb(22,24,30);ForeColor=Color.White;
-  var title=new Label{Text="ASHENFALL",Font=new Font("Segoe UI",22,FontStyle.Bold),AutoSize=true,ForeColor=Color.Gainsboro,Left=24,Top=20};
-  status.Left=26;status.Top=83;progress.Left=26;progress.Top=112;action.Left=316;action.Top=145;action.Click+=async(_,_)=>await UpdateAndLaunch();
-  Controls.AddRange([title,status,progress,action]);
+  Text="Ashenfall  |  Gateway";ClientSize=new Size(920,570);
+  FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;
+  StartPosition=FormStartPosition.CenterScreen;BackColor=Color.FromArgb(10,13,19);
+  ForeColor=Color.FromArgb(221,218,208);DoubleBuffered=true;
+  Font=new Font("Segoe UI",10);
+  status.SetBounds(58,420,560,28);
+  status.ForeColor=Color.FromArgb(174,190,191);status.BackColor=Color.Transparent;
+  status.Font=new Font("Consolas",10,FontStyle.Bold);
+  progress.SetBounds(58,454,560,9);
+  progress.ForeColor=Color.FromArgb(174,119,64);
+  action.SetBounds(624,413,246,59);
+  action.BackColor=Color.FromArgb(147,89,43);
+  action.ForeColor=Color.FromArgb(255,244,219);
+  action.Font=new Font("Segoe UI Semibold",13,FontStyle.Bold);
+  action.FlatAppearance.BorderColor=Color.FromArgb(213,157,91);
+  action.FlatAppearance.BorderSize=1;
+  action.FlatAppearance.MouseOverBackColor=Color.FromArgb(180,108,50);
+  action.Click+=async(_,_)=>await UpdateAndLaunch();
+  build.SetBounds(60,493,280,25);
+  build.Font=new Font("Consolas",9);
+  build.ForeColor=Color.FromArgb(148,157,155);
+  footer.SetBounds(58,537,800,22);
+  footer.Font=new Font("Consolas",8);
+  footer.ForeColor=Color.FromArgb(103,115,117);
+  Controls.AddRange([status,progress,action,build,footer]);
   Shown+=async(_,_)=>await CheckLauncherUpdate();
+ }
+ protected override void OnPaint(PaintEventArgs e){
+  base.OnPaint(e);
+  var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
+  using(var bg=new LinearGradientBrush(ClientRectangle,Color.FromArgb(12,18,27),Color.FromArgb(29,23,24),LinearGradientMode.ForwardDiagonal))
+   g.FillRectangle(bg,ClientRectangle);
+  // Fractured-iron architecture, ember glow and an occult gate emblem.
+  using(var glow=new PathGradientBrush(new[]{new Point(540,40),new Point(920,40),new Point(920,405),new Point(540,405)})){
+   glow.CenterColor=Color.FromArgb(52,91,54,37);
+   glow.SurroundColors=new[]{Color.FromArgb(0,20,20,24)};
+   g.FillRectangle(glow,new Rectangle(540,40,380,365));
+  }
+  using(var hair=new Pen(Color.FromArgb(45,155,119,77),1)){
+   for(int i=0;i<10;i++)g.DrawLine(hair,580+i*39,0,370+i*39,407);
+   g.DrawLine(hair,40,394,880,394);
+   g.DrawLine(hair,40,528,880,528);
+   g.DrawRectangle(hair,39,38,842,344);
+  }
+  using(var line=new Pen(Color.FromArgb(164,132,83),2)){
+   g.DrawLine(line,60,87,135,87);
+   g.DrawLine(line,60,343,190,343);
+  }
+  using(var gold=new SolidBrush(Color.FromArgb(202,157,96)))
+  using(var muted=new SolidBrush(Color.FromArgb(155,164,163)))
+  using(var white=new SolidBrush(Color.FromArgb(240,226,207)))
+  using(var small=new Font("Consolas",10,FontStyle.Bold))
+  using(var heading=new Font("Georgia",48,FontStyle.Bold))
+  using(var sub=new Font("Georgia",17,FontStyle.Italic)){
+   g.DrawString("A  S  H  E  N  F  A  L  L",small,gold,60,56);
+   g.DrawString("ENTER THE",heading,white,51,124);
+   g.DrawString("FALLEN WORLD",heading,white,51,196);
+   g.DrawString("The gate is open. Your legend begins in ash.",sub,muted,60,305);
+   g.DrawString("✦   THE GATEWAY",small,gold,602,353);
+  }
+  var cx=724f;var cy=185f;
+  using(var ring=new Pen(Color.FromArgb(172,157,104,63),3))
+  using(var faint=new Pen(Color.FromArgb(78,160,115,74),1))
+  using(var ember=new Pen(Color.FromArgb(216,191,137,76),4)){
+   g.DrawEllipse(ring,cx-116,cy-116,232,232);
+   g.DrawEllipse(faint,cx-98,cy-98,196,196);
+   g.DrawEllipse(faint,cx-130,cy-130,260,260);
+   for(int i=0;i<12;i++){
+    double theta=i*Math.PI/6;
+    g.DrawLine(ring,cx+(float)Math.Cos(theta)*119,cy+(float)Math.Sin(theta)*119,cx+(float)Math.Cos(theta)*129,cy+(float)Math.Sin(theta)*129);
+   }
+   var glyph=new PointF[]{new(cx,cy-85),new(cx+68,cy+64),new(cx,cy+29),new(cx-68,cy+64),new(cx,cy-85)};
+   g.DrawLines(ember,glyph);
+   g.DrawLine(ember,cx-38,cy+13,cx+38,cy+13);
+   g.DrawLine(ember,cx-25,cy+51,cx+25,cy+51);
+   g.DrawLine(ember,cx,cy-85,cx,cy+76);
+  }
  }
  async Task UpdateAndLaunch(){
   action.Enabled=false;progress.Value=0;
@@ -57,7 +132,7 @@ public sealed class LauncherForm : Form {
    string game=Path.Combine(install,ExeName);if(!File.Exists(game))throw new FileNotFoundException("Ashenfall.exe was not found after installation.");
    status.Text=$"Ashenfall {version} is ready. Launching...";Process.Start(new ProcessStartInfo(game){WorkingDirectory=install,UseShellExecute=true});status.Text="Game launched.";
   }catch(Exception ex){status.Text="Update failed.";MessageBox.Show(this,ex.Message,"Ashenfall Launcher",MessageBoxButtons.OK,MessageBoxIcon.Error);}
-  finally{action.Enabled=true;action.Text="Check / Play";}
+  finally{action.Enabled=true;action.Text="▶   ENTER ASHENFALL";}
  }
  async Task CheckLauncherUpdate(){
   try{

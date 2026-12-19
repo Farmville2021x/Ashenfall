@@ -184,8 +184,8 @@ func _physics_process(delta: float) -> void:
 	for enemy in enemies.duplicate():
 		if not is_instance_valid(enemy):
 			continue
-		var offset := player.position - enemy.position
-		var distance := offset.length()
+		var offset: Vector3 = player.position - enemy.position
+		var distance: float = offset.length()
 		if distance > 1.25:
 			enemy.velocity = offset.normalized() * 2.6
 			enemy.move_and_slide()
@@ -230,7 +230,7 @@ func _attack() -> void:
 	for enemy in enemies.duplicate():
 		if not is_instance_valid(enemy):
 			continue
-		var diff := enemy.position - player.position
+		var diff: Vector3 = enemy.position - player.position
 		diff.y = 0
 		if diff.length() <= 2.7 and forward.dot(diff.normalized()) > 0.15:
 			var health := int(enemy.get_meta("hp")) - 1

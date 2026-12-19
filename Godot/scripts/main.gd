@@ -149,6 +149,32 @@ func _save_characters() -> void:
  if file != null:
   file.store_string(JSON.stringify(characters))
 
+const HUB_RADIUS := 400.0
+const RADIAL_STEP := 40.0
+
+# Measure branch offsets along the arc so outer clusters stay compact.
+func _web_point(sector: int, depth: float, offset_arc: float = 0.0) -> Vector2:
+ var radius := HUB_RADIUS + depth * RADIAL_STEP
+ var angle := TAU * float(sector) / 6.0 - PI * 0.5
+ angle += 0.055 * sin(depth * 0.21 + sector * 1.7)
+ return Vector2.from_angle(angle + offset_arc / radius) * radius
+
+func _branch_point(sector: int, cluster: int, index: int, count: int) -> Vector2:
+ # Alternate sides and curl away from bridges at depths 12, 26 and 39.
+ var side := 1.0 if cluster % 2 == 0 else -1.0
+ var bend := 1.0 if cluster in [3, 6] else -1.0
+ var stem := maxi(3, count - 11)
+ var along := 34.0 * mini(index, stem)
+ var radial := (27.0 if cluster == 2 else 0.0) * mini(index, stem)
+ if index > stem:
+  var sweep := 4.5 + 0.12 * ((cluster + sector) % 6)
+  var angle := sweep * float(index - stem) / float(count - stem)
+  var radius := 34.0 * (count - stem) / sweep
+  var curl := radius * (1.0 - 0.025 * angle)
+  along += curl * sin(angle)
+  radial += radius - curl * cos(angle)
+ return _web_point(sector, 4.0 * (cluster + 1) + bend * radial / RADIAL_STEP, side * along)
+
 func _generate_tree() -> void:
  # Six asymmetric territories: curved highways, spiraling clusters and offshoots.
  # Stable deterministic IDs preserve existing character allocations.
@@ -157,21 +183,17 @@ func _generate_tree() -> void:
  var kinds := ["strength", "dexterity", "intelligence", "life", "damage", "speed"]
  var hubs: Array = []
  for sector in range(6):
-  var angle := TAU * float(sector) / 6.0 - PI * 0.5
   var hub := tree_nodes.size()
   hubs.append(hub)
-  var hp := Vector2.from_angle(angle) * 175.0
+  var hp := _web_point(sector, 0.0)
   tree_nodes.append({"id": hub, "pos": [hp.x, hp.y], "kind": "start", "tier": "start", "links": []})
  # Winding spokes: the main paths curve rather than following straight radii.
  var spokes: Array = []
  for sector in range(6):
   var path: Array = []
-  var base := TAU * float(sector) / 6.0 - PI * 0.5
   var previous: int = int(hubs[sector])
   for step in range(1, 41):
-   var radius := 175.0 + float(step) * 18.0
-   var angle := base + sin(float(step) * 0.22 + float(sector) * 1.7) * 0.18 + float(step) * 0.003 * (1.0 if sector % 2 == 0 else -1.0)
-   var pos := Vector2.from_angle(angle) * radius
+   var pos := _web_point(sector, step)
    var id := tree_nodes.size()
    var tier := "notable" if step % 11 == 0 else "small"
    tree_nodes.append({"id": id, "pos": [pos.x, pos.y], "kind": kinds[(step + sector) % 6], "tier": tier, "links": []})
@@ -184,14 +206,11 @@ func _generate_tree() -> void:
   var path: Array = spokes[sector]
   for cluster in range(9):
    var anchor: int = int(path[3 + cluster * 4])
-   var anchor_pos := Vector2(float(tree_nodes[anchor]["pos"][0]), float(tree_nodes[anchor]["pos"][1]))
-   var direction := anchor_pos.angle() + (0.85 if (cluster + sector) % 2 == 0 else -0.85)
    var previous := anchor
    var length := 7 + (cluster * 3 + sector) % 8
+   var count := length + (4 if cluster % 3 == 1 else 0)
    for step in range(length):
-    var spiral_angle := direction + float(step) * (0.29 if cluster % 2 == 0 else -0.29)
-    var distance := 30.0 + float(step) * 12.0
-    var pos := anchor_pos + Vector2.from_angle(spiral_angle) * distance
+    var pos := _branch_point(sector, cluster, step + 1, count)
     var id := tree_nodes.size()
     var tier := "keystone" if step == length - 1 and cluster % 3 == 0 else ("notable" if step == length - 2 else "small")
     tree_nodes.append({"id": id, "pos": [pos.x, pos.y], "kind": kinds[(cluster + step + sector) % 6], "tier": tier, "links": []})
@@ -200,7 +219,7 @@ func _generate_tree() -> void:
    if cluster % 3 == 1:
     var fork := previous
     for step in range(4):
-     var pos := anchor_pos + Vector2.from_angle(direction - 0.65) * (75.0 + step * 22.0)
+     var pos := _branch_point(sector, cluster, length + step + 1, count)
      var id := tree_nodes.size()
      tree_nodes.append({"id": id, "pos": [pos.x, pos.y], "kind": kinds[(sector + cluster + 2) % 6], "tier": "notable" if step == 3 else "small", "links": []})
      _link_tree(fork if step == 0 else id - 1, id)
@@ -211,12 +230,10 @@ func _generate_tree() -> void:
   for depth in [11, 25, 38]:
    var left: int = int(here[depth])
    var right: int = int(next[depth])
-   var start_pos := Vector2(float(tree_nodes[left]["pos"][0]), float(tree_nodes[left]["pos"][1]))
-   var end_pos := Vector2(float(tree_nodes[right]["pos"][0]), float(tree_nodes[right]["pos"][1]))
    var previous := left
    for step in range(1, 7):
     var t := float(step) / 7.0
-    var pos := start_pos.lerp(end_pos, t) + Vector2.from_angle((start_pos + end_pos).angle()) * sin(t * PI) * (30.0 if depth == 25 else -25.0)
+    var pos := _web_point(sector, depth + 1).slerp(_web_point((sector + 1) % 6, depth + 1), t)
     var id := tree_nodes.size()
     tree_nodes.append({"id": id, "pos": [pos.x, pos.y], "kind": kinds[(sector + depth + step) % 6], "tier": "notable" if step == 4 else "small", "links": []})
     _link_tree(previous, id)
@@ -588,7 +605,7 @@ func _show_passive_tree() -> void:
  tree_view.offset_top = 110.0
  tree_view.set("owner_game", self)
  tree_zoom = 0.65
- tree_offset = Vector2.ZERO
+ tree_offset = -_web_point(_start_node(), 0.0) * tree_zoom
  tree_view.queue_redraw()
 
 func _close_passive_tree() -> void:

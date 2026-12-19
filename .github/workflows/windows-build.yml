@@ -1,0 +1,57 @@
+name: Windows build
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build Windows x64
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build with Unity
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+        with:
+          projectPath: Unity/Ashenfall
+          unityVersion: 6000.0.35f1
+          targetPlatform: StandaloneWindows64
+          buildsPath: build
+          buildName: Ashenfall
+          versioning: Semantic
+
+      - name: Package Windows player
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $player = "build/StandaloneWindows64"
+          if (!(Test-Path "$player/Ashenfall.exe")) {
+            throw "Ashenfall.exe was not produced. Add a configured scene to the Unity build profile."
+          }
+          Compress-Archive -Path "$player/*" -DestinationPath "Ashenfall-Windows-x64.zip" -Force
+          $hash = (Get-FileHash "Ashenfall-Windows-x64.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  Ashenfall-Windows-x64.zip" | Set-Content -Encoding ascii SHA256SUMS.txt
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ashenfall-Windows-x64
+          path: build/StandaloneWindows64/
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            Ashenfall-Windows-x64.zip
+            SHA256SUMS.txt
+          generate_release_notes: true

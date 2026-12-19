@@ -6,6 +6,7 @@ var camera: Camera3D
 var hud: Label
 var health_label: Label
 var potion_charges := [3, 3, 3, 3, 3]
+var potion_key_held := [false, false, false, false, false]
 var skill_cooldowns := [0.0, 0.0, 0.0, 0.0, 0.0]
 var skill_buttons: Array[Button] = []
 var potion_buttons: Array[Button] = []
@@ -754,8 +755,10 @@ func _physics_process(delta: float) -> void:
         if Input.is_key_pressed([KEY_Q, KEY_W, KEY_E, KEY_R][i]):
             _use_skill(i + 1)
     for i in range(5):
-        if Input.is_key_pressed([KEY_1, KEY_2, KEY_3, KEY_4, KEY_5][i]):
+        var pressed := Input.is_key_pressed([KEY_1, KEY_2, KEY_3, KEY_4, KEY_5][i])
+        if pressed and not potion_key_held[i]:
             _use_potion(i)
+        potion_key_held[i] = pressed
     _update_hud()
     _update_camera(delta)
     spawn_cooldown -= delta
@@ -778,13 +781,12 @@ func _physics_process(delta: float) -> void:
             if hp == 0:
                 health_label.text = "FALLEN - Press F to restart"
         enemy.set_meta("hit_timer", timer)
-    if true:
-        for pickup in pickups.duplicate():
-            if is_instance_valid(pickup) and player.position.distance_to(pickup.position) < 2.2:
-                pickups.erase(pickup)
-                pickup.queue_free()
-                gold += rng.randi_range(3, 12)
-                _update_hud()
+    for pickup in pickups.duplicate():
+        if is_instance_valid(pickup) and player.position.distance_to(pickup.position) < 2.2:
+            pickups.erase(pickup)
+            pickup.queue_free()
+            gold += rng.randi_range(3, 12)
+            _update_hud()
 
 func _aim_at_mouse() -> void:
     var target := _mouse_ground()

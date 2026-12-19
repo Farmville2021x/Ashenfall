@@ -369,6 +369,12 @@ func _build_selection_stage() -> void:
    _stage_piece(figure, Vector3(0, 0.62, 0), Vector3(0.76, 1.1, 0.42), cloth)
   elif i == 5:
    _stage_piece(figure, Vector3(0, 1.6, 0.25), Vector3(0.7, 0.13, 0.15), Color("#8b3d35"))
+  if i == 0:
+   # Swap only the Dreadknight mannequin for the modular 3D prototype.
+   figure.get_children().map(func(child: Node): child.queue_free())
+   var dreadknight := Node3D.new()
+   dreadknight.set_script(load("res://scripts/dreadknight_model.gd"))
+   figure.add_child(dreadknight)
   selection_models.append(figure)
  for x in [-6.8, 6.8]:
   var torch := OmniLight3D.new()

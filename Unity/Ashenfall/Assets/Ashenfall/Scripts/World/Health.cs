@@ -13,7 +13,7 @@ namespace Ashenfall {
   public void SetMaxHealth(float value,bool refill){maxHealth=Mathf.Max(1,value);CurrentHealth=refill?maxHealth:Mathf.Min(CurrentHealth,maxHealth);OnHealthChanged?.Invoke(CurrentHealth,maxHealth);}
   private void Die(GameObject killer){
    if(IsDead)return;IsDead=true;OnDied?.Invoke(this);
-   if(CompareTag("Enemy")&&killer!=null){PlayerStats stats=killer.GetComponent<PlayerStats>();if(stats!=null)stats.AddExperience(25);}
+   if(GetComponent<EnemyAI>()!=null&&killer!=null){PlayerStats stats=killer.GetComponent<PlayerStats>();if(stats!=null)stats.AddExperience(25);}
    EnemyAI enemy=GetComponent<EnemyAI>();if(enemy!=null)enemy.DropLoot();
    if(destroyOnDeath)Destroy(gameObject,.15f);
   }

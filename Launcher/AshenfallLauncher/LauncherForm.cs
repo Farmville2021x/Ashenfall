@@ -195,6 +195,7 @@ public sealed class LauncherForm : Form {
     string zipPath=Path.Combine(Path.GetTempPath(),"ashenfall-update.zip"),stage=install+"_staging";
     status.Text=$"Downloading Ashenfall {version}...";downloadDetails.Text="CONNECTING TO DOWNLOAD SERVER";
     await Download(zip.GetProperty("browser_download_url").GetString()!,zipPath);
+    status.Text="VERIFYING GAME DOWNLOAD";
     string sumsText=await Http.GetStringAsync(sums.GetProperty("browser_download_url").GetString()!);
     string expected=FindHash(sumsText,"Ashenfall-Windows-x64.zip");
     string actual;
@@ -324,55 +325,98 @@ public sealed class LauncherForm : Form {
    ShowDownloadProgress(initialCompleted+current,total,speed);
   };
   ShowDownloadProgress(initialCompleted,total,0);
+  using var rescue=CreateHttp();
+  int remaining=completed.Count(bytes=>bytes==0);
+  var tail=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+  if(remaining<=3)tail.TrySetResult(true);
   meter.Start();
   try{
    await Parallel.ForEachAsync(Enumerable.Range(0,count),
     new ParallelOptions{MaxDegreeOfParallelism=workers},async (i,stop)=>{
      if(completed[i]>0)return;
-     long from=i*chunkSize,to=Math.Min(total-1,from+chunkSize-1);
+     long first=i*chunkSize,to=Math.Min(total-1,first+chunkSize-1);
      string part=Part(i),temp=part+".tmp";
-     using var output=new FileStream(temp,FileMode.Create,FileAccess.Write,FileShare.None,65536,true);
-     byte[] buffer=new byte[65536];
-     int failures=0;
-     while(from<=to){
-      long start=from;
-      try{
-       using var deadline=CancellationTokenSource.CreateLinkedTokenSource(stop);
-       deadline.CancelAfter(TimeSpan.FromSeconds(12));
-       using var request=new HttpRequestMessage(HttpMethod.Get,failures==0?endpoint:url);
-       request.Headers.Range=new RangeHeaderValue(from,to);
-       using var response=await Http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,deadline.Token);
-       response.EnsureSuccessStatusCode();
-       var range=response.Content.Headers.ContentRange;
-       if(response.StatusCode!=System.Net.HttpStatusCode.PartialContent ||
-          range?.From!=from || range.To!=to || range.Length!=total)
-        throw new NotSupportedException("Server did not honor the requested range.");
-       await using var input=await response.Content.ReadAsStreamAsync(deadline.Token);
-       var window=Stopwatch.StartNew();
-       while(from<=to){
-        deadline.CancelAfter(TimeSpan.FromSeconds(6));
-        int n;
-        try{n=await input.ReadAsync(buffer.AsMemory(0,(int)Math.Min(buffer.Length,to-from+1)),deadline.Token);}
-        catch(IOException ex){throw new HttpRequestException("Range read interrupted.",ex);}
-        if(n==0)throw new EndOfStreamException();
-        await output.WriteAsync(buffer.AsMemory(0,n),stop);
-        from+=n;
-        Interlocked.Add(ref networkBytes,n);
-        // Reconnect a trickling stream once, then allow slow links to finish.
-        if(failures==0 && window.Elapsed.TotalSeconds>=5 && from-start<256*1024 && from<=to)
-         throw new TimeoutException();
+     var sync=new object();
+     int received=0;
+     byte[] primary=new byte[checked((int)(to-first+1))];
+     using var race=CancellationTokenSource.CreateLinkedTokenSource(stop);
+     async Task<byte[]> FetchPiece(HttpClient client,byte[] data,int offsetStart,bool backup,CancellationToken token){
+      long from=first+offsetStart;
+      byte[] buffer=new byte[65536];
+      int failures=0;
+      while(from<=to){
+       long start=from;
+       try{
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(12));
+        using var request=new HttpRequestMessage(HttpMethod.Get,!backup && failures==0?endpoint:url);
+        request.Headers.Range=new RangeHeaderValue(from,to);
+        using var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,deadline.Token);
+        response.EnsureSuccessStatusCode();
+        var range=response.Content.Headers.ContentRange;
+        if(response.StatusCode!=System.Net.HttpStatusCode.PartialContent ||
+           range?.From!=from || range.To!=to || range.Length!=total)
+         throw new NotSupportedException("Server did not honor the requested range.");
+        await using var input=await response.Content.ReadAsStreamAsync(deadline.Token);
+        var window=Stopwatch.StartNew();
+        while(from<=to){
+         deadline.CancelAfter(TimeSpan.FromSeconds(6));
+         int n;
+         try{n=await input.ReadAsync(buffer.AsMemory(0,(int)Math.Min(buffer.Length,to-from+1)),deadline.Token);}
+         catch(IOException ex){throw new HttpRequestException("Range read interrupted.",ex);}
+         if(n==0)throw new EndOfStreamException();
+         int offset=checked((int)(from-first));
+         buffer.AsSpan(0,n).CopyTo(data.AsSpan(offset));
+         from+=n;
+         lock(sync){
+          if(offset+n>received){
+           Interlocked.Add(ref networkBytes,offset+n-received);
+           received=offset+n;
+          }
+         }
+         // Reconnect a trickling stream once, then allow slow links to finish.
+         if(failures==0 && window.Elapsed.TotalSeconds>=5 && from-start<256*1024 && from<=to)
+          throw new TimeoutException();
+        }
+       }catch(Exception ex) when(!token.IsCancellationRequested && failures<(backup?0:5) &&
+           (ex is HttpRequestException or OperationCanceledException or EndOfStreamException or TimeoutException)){
+        failures++;
+        if(from<=to)await Task.Delay(250*failures,token);
        }
-      }catch(Exception ex) when(!stop.IsCancellationRequested && failures<5 &&
-          (ex is HttpRequestException or OperationCanceledException or EndOfStreamException or TimeoutException)){
-       failures++;
-       if(from<=to)await Task.Delay(250*failures,stop);
       }
+      return data;
      }
-     output.Close();
-     if(new FileInfo(temp).Length!=to-i*chunkSize+1)throw new IOException("Incomplete range.");
+
+     // Only compete for the last three pieces, on an independent connection pool.
+     async Task<byte[]> Backup(){
+      await tail.Task.WaitAsync(race.Token);
+      await Task.Delay(1200,race.Token);
+      byte[] copy=new byte[primary.Length];
+      int prefix;
+      lock(sync){
+       prefix=received;
+       Array.Copy(primary,copy,prefix);
+      }
+      return await FetchPiece(rescue,copy,prefix,true,race.Token);
+     }
+     var normal=FetchPiece(Http,primary,0,false,race.Token);
+     var extra=Backup();
+     byte[] winner;
+     try{
+      var firstDone=await Task.WhenAny(normal,extra);
+      if(firstDone.IsCompletedSuccessfully)winner=await firstDone;
+      else if(firstDone==normal && !tail.Task.IsCompleted)winner=await normal;
+      else winner=await (firstDone==normal?extra:normal);
+     }finally{
+      race.Cancel();
+      try{await Task.WhenAll(normal,extra);}catch(Exception){ /* Losing request only. */ }
+     }
+     await File.WriteAllBytesAsync(temp,winner,stop);
      File.Move(temp,part,true);
+     if(Interlocked.Decrement(ref remaining)<=3)tail.TrySetResult(true);
    });
    meter.Stop();
+   ShowDownloadProgress(total,total,0);
    status.Text="ASSEMBLING DOWNLOAD";
    downloadSpeed.Text="";
    string combined=path+".assembling";

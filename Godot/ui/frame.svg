@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="1624" viewBox="0 0 660 812">
+<defs>
+<linearGradient id="metal" x2="0" y2="1"><stop stop-color="#ffedbf"/><stop offset=".23" stop-color="#92673a"/><stop offset=".5" stop-color="#422815"/><stop offset=".7" stop-color="#e6be7e"/><stop offset="1" stop-color="#5e422a"/></linearGradient>
+<radialGradient id="gold"><stop stop-color="#fff2c4"/><stop offset=".72" stop-color="#deb779"/><stop offset="1" stop-color="#865626"/></radialGradient>
+<radialGradient id="iron"><stop stop-color="#393432"/><stop offset=".74" stop-color="#191717"/><stop offset="1" stop-color="#070707"/></radialGradient>
+</defs><rect width="660" height="812" fill="#090909"/><rect x="4" y="4" width="652" height="804" stroke="url(#metal)" stroke-width="4" fill="url(#iron)"/>
+<rect x="18" y="510" width="624" height="260" fill="#050507" stroke="#96734a" stroke-width="3"/>
+<path d="M18 510v260M70 510v260M122 510v260M174 510v260M226 510v260M278 510v260M330 510v260M382 510v260M434 510v260M486 510v260M538 510v260M590 510v260M642 510v260M18 510h624M18 562h624M18 614h624M18 666h624M18 718h624M18 770h624" fill="none" stroke="#514231"/>
+<path d="M6 61H654M6 502H654M6 776H654" stroke="#94744a" stroke-width="2"/>
+<path d="M169 33L192 12H468L491 33L468 54H192Z" fill="url(#gold)" stroke="url(#metal)" stroke-width="5"/>
+<path d="M180 33L196 16H464L480 33L464 50H196Z" fill="none" stroke="#402914"/><g transform="translate(0 0)">
+<path d="M48 32 Q106 28 140 15 Q155 10 192 33 Q140 80 121 38 Q108 28 93 43 Q128 35 147 55 Q153 26 55 32 M100 28 Q155 3 155 30 Q140 66 72 37" fill="url(#iron)" stroke="url(#metal)" stroke-width="2"/>
+<path d="M151 33l15 -12 15 12 -15 12Z M12 498l17 10 -17 12Z M12 779l25 20 -25 -6Z" fill="url(#metal)" stroke="#b79259"/>
+<circle cx="34" cy="33" r="18" stroke="url(#metal)" stroke-width="3" fill="#161313"/></g><g transform="translate(660 0) scale(-1 1)">
+<path d="M48 32 Q106 28 140 15 Q155 10 192 33 Q140 80 121 38 Q108 28 93 43 Q128 35 147 55 Q153 26 55 32 M100 28 Q155 3 155 30 Q140 66 72 37" fill="url(#iron)" stroke="url(#metal)" stroke-width="2"/>
+<path d="M151 33l15 -12 15 12 -15 12Z M12 498l17 10 -17 12Z M12 779l25 20 -25 -6Z" fill="url(#metal)" stroke="#b79259"/>
+<circle cx="34" cy="33" r="18" stroke="url(#metal)" stroke-width="3" fill="#591912"/></g><path d="M619 26l14 14m-14 0l14 -14" stroke="#ffe2af" stroke-width="2.5"/></svg>

@@ -18,7 +18,6 @@ const GEM_COLORS := ["red", "red", "blue", "red", "red", "green", "red"]
 var equipment: Dictionary = {}
 var gem_bag: Array = []
 var selected_gem := -1
-var inventory_info: Label
 var inventory_open := false
 var inventory_key_held := false
 var gameplay_hud_layer: CanvasLayer
@@ -569,8 +568,8 @@ func _enter_character() -> void:
    "Gloves": {"name": "Iron Grips", "sockets": ["green", "red"], "gems": [-1, -1]},
    "Boots": {"name": "Traveler Boots", "sockets": ["green", "blue"], "gems": [-1, -1]}
   }
- if gem_bag.is_empty():
-  gem_bag = [1, 2, 3, 4, 5, 6]
+  if gem_bag.is_empty():
+   gem_bag = [1, 2, 3, 4, 5, 6]
  allocated = entry.get("passives", []).duplicate()
  passive_points = maxi(0, level - 1 - allocated.size())
  hp = 100
@@ -754,50 +753,15 @@ func _show_inventory() -> void:
     selected_gem = -1
     menu_open = true
     _clear_screen()
-    var backdrop := ColorRect.new()
-    backdrop.color = Color("#080b10ee")
-    backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-    screen_root.add_child(backdrop)
-    _make_label(screen_root, "EQUIPMENT  /  GEM SOCKETS", Rect2(35, 18, 780, 50), 29)
-    _make_label(screen_root, "Click a gem below, then a matching empty socket. Click a filled socket to remove it.", Rect2(36, 69, 1050, 30), 16)
-    _make_button(screen_root, "CLOSE  [I]", Rect2(900, 20, 180, 48), _close_inventory)
-    inventory_info = _make_label(screen_root, "Select a gem from your bag.", Rect2(35, 105, 1000, 32), 17)
-    var columns := 2
-    for index in range(GEAR_SLOTS.size()):
-        var slot: String = GEAR_SLOTS[index]
-        var x := 35.0 + float(index % columns) * 470.0
-        var y := 148.0 + float(index / columns) * 82.0
-        var item: Dictionary = equipment.get(slot, {})
-        var item_name := str(item.get("name", "Empty"))
-        _make_label(screen_root, slot + ": " + item_name, Rect2(x, y, 450, 28), 17)
-        var sockets: Array = item.get("sockets", [])
-        var gems: Array = item.get("gems", [])
-        for socket in range(sockets.size()):
-            var socket_index := socket
-            var color := str(sockets[socket])
-            var gem_id := int(gems[socket])
-            var title := ("R" if color == "red" else ("G" if color == "green" else "B"))
-            if gem_id >= 0:
-                title = GEM_NAMES[gem_id]
-            var button := _make_button(screen_root, title, Rect2(x + float(socket) * 108.0, y + 29.0, 103, 40), func() -> void: _click_socket(slot, socket_index))
-            button.modulate = Color("#ffb0a0") if color == "red" else (Color("#a0ffc1") if color == "green" else Color("#a0c5ff"))
-    _make_label(screen_root, "GEM BAG  -  select a gem to socket", Rect2(35, 575, 700, 35), 20)
-    for i in range(gem_bag.size()):
-        var bag_index := i
-        var gem_id := int(gem_bag[i])
-        var button := _make_button(screen_root, GEM_NAMES[gem_id], Rect2(35 + float(i % 5) * 190.0, 615 + float(i / 5) * 49.0, 182, 43), func() -> void: _select_bag_gem(bag_index))
-        button.modulate = Color("#ffb0a0") if GEM_COLORS[gem_id] == "red" else (Color("#a0ffc1") if GEM_COLORS[gem_id] == "green" else Color("#a0c5ff"))
+    gameplay_hud_layer.visible = false
+    var panel := preload("res://scripts/inventory_view.gd").new()
+    panel.game = self
+    screen_root.add_child(panel)
 
-func _select_bag_gem(index: int) -> void:
-    selected_gem = index
-    if is_instance_valid(inventory_info):
-        inventory_info.text = "Selected: " + GEM_NAMES[int(gem_bag[index])] + " - click a matching socket."
-
-func _click_socket(slot: String, index: int) -> void:
+func _click_socket(slot: String, index: int) -> String:
     var item: Dictionary = equipment.get(slot, {})
     if item.is_empty():
-        inventory_info.text = "No item equipped in that slot."
-        return
+        return "No item equipped in that slot."
     var gems: Array = item["gems"]
     if int(gems[index]) >= 0:
         gem_bag.append(int(gems[index]))
@@ -805,20 +769,19 @@ func _click_socket(slot: String, index: int) -> void:
     elif selected_gem >= 0 and selected_gem < gem_bag.size():
         var gem_id := int(gem_bag[selected_gem])
         if GEM_COLORS[gem_id] != str(item["sockets"][index]):
-            inventory_info.text = "Socket color does not match this gem."
-            return
+            return "Socket color does not match this gem."
         gems[index] = gem_id
         gem_bag.remove_at(selected_gem)
     else:
-        inventory_info.text = "Select a gem from the bag first."
-        return
+        return "Select a gem from the bag first."
     equipment[slot] = item
     selected_gem = -1
     _save_characters()
-    _show_inventory()
     _update_hud()
+    return ""
 
 func _close_inventory() -> void:
+    gameplay_hud_layer.visible = true
     inventory_open = false
     menu_open = false
     screen_layer.queue_free()

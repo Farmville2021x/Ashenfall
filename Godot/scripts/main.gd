@@ -371,7 +371,8 @@ func _build_selection_stage() -> void:
    _stage_piece(figure, Vector3(0, 1.6, 0.25), Vector3(0.7, 0.13, 0.15), Color("#8b3d35"))
   if i == 0:
    # Swap only the Dreadknight mannequin for the modular 3D prototype.
-   figure.get_children().map(func(child: Node): child.queue_free())
+   for child in figure.get_children():
+    child.queue_free()
    var dreadknight := Node3D.new()
    dreadknight.set_script(load("res://scripts/dreadknight_model.gd"))
    figure.add_child(dreadknight)

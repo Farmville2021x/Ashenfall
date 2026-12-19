@@ -12,6 +12,15 @@ var skill_buttons: Array[Button] = []
 var potion_buttons: Array[Button] = []
 var move_target := Vector3.ZERO
 var moving_to_target := false
+const GEAR_SLOTS := ["Weapon", "Offhand", "Helmet", "Chest", "Gloves", "Boots", "Belt", "Ring 1", "Ring 2", "Amulet"]
+const GEM_NAMES := ["Heavy Strike", "Cleave", "Frost Slash", "Added Fire", "Brutality", "Faster Attacks", "Life Leech"]
+const GEM_COLORS := ["red", "red", "blue", "red", "red", "green", "red"]
+var equipment: Dictionary = {}
+var gem_bag: Array = []
+var selected_gem := -1
+var inventory_info: Label
+var inventory_open := false
+var inventory_key_held := false
 var gameplay_hud_layer: CanvasLayer
 var hp := 100
 var max_hp := 100
@@ -153,6 +162,8 @@ func _save_characters() -> void:
   characters[active_slot]["xp"] = xp
   characters[active_slot]["gold"] = gold
   characters[active_slot]["passives"] = allocated.duplicate()
+  characters[active_slot]["equipment"] = equipment.duplicate(true)
+  characters[active_slot]["gems"] = gem_bag.duplicate(true)
  var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
  if file != null:
   file.store_string(JSON.stringify(characters))
@@ -548,6 +559,18 @@ func _enter_character() -> void:
  level = int(entry.get("level", 1))
  xp = int(entry.get("xp", 0))
  gold = int(entry.get("gold", 0))
+ equipment = entry.get("equipment", {}).duplicate(true)
+ gem_bag = entry.get("gems", []).duplicate(true)
+ if equipment.is_empty():
+  equipment = {
+   "Weapon": {"name": "Rustbound Greatsword", "sockets": ["red", "red", "green"], "gems": [0, -1, -1]},
+   "Chest": {"name": "Worn Cuirass", "sockets": ["red", "blue", "red", "green"], "gems": [-1, -1, -1, -1]},
+   "Helmet": {"name": "Fallen Hood", "sockets": ["blue", "red"], "gems": [-1, -1]},
+   "Gloves": {"name": "Iron Grips", "sockets": ["green", "red"], "gems": [-1, -1]},
+   "Boots": {"name": "Traveler Boots", "sockets": ["green", "blue"], "gems": [-1, -1]}
+  }
+ if gem_bag.is_empty():
+  gem_bag = [1, 2, 3, 4, 5, 6]
  allocated = entry.get("passives", []).duplicate()
  passive_points = maxi(0, level - 1 - allocated.size())
  hp = 100
@@ -640,7 +663,7 @@ func _setup_ui() -> void:
     health_label.add_theme_font_size_override("font_size", 18)
     bar.add_child(health_label)
     var keys := ["RMB", "Q", "W", "E", "R"]
-    var names := ["Strike", "Cleave", "Rend", "Reap", "Sunder"]
+    var names := ["", "", "", "", ""]
     for i in range(5):
         var slot := i
         var button := Button.new()
@@ -669,8 +692,11 @@ func _update_hud() -> void:
     for i in range(potion_buttons.size()):
         potion_buttons[i].text = "%d\n%d" % [i + 1, potion_charges[i]]
         potion_buttons[i].disabled = potion_charges[i] <= 0
+    var active := _active_gems()
     for i in range(skill_buttons.size()):
-        skill_buttons[i].disabled = skill_cooldowns[i] > 0.0
+        var gem_id := int(active[i]) if i < active.size() else -1
+        skill_buttons[i].text = ["RMB", "Q", "W", "E", "R"][i] + "\n" + (GEM_NAMES[gem_id] if gem_id >= 0 else "Empty")
+        skill_buttons[i].disabled = skill_cooldowns[i] > 0.0 or gem_id < 0
 
 func _use_potion(slot: int) -> void:
     if menu_open or hp <= 0 or potion_charges[slot] <= 0 or hp >= max_hp:
@@ -682,10 +708,115 @@ func _use_potion(slot: int) -> void:
 func _use_skill(slot: int) -> void:
     if menu_open or hp <= 0 or skill_cooldowns[slot] > 0.0 or attack_lock > 0.0:
         return
+    var active := _active_gems()
+    if slot >= active.size():
+        return
     _aim_at_mouse()
     _attack()
-    skill_cooldowns[slot] = [0.38, 0.9, 1.3, 1.7, 2.2][slot]
+    skill_cooldowns[slot] = 0.38 if int(active[slot]) == 0 else (0.6 if int(active[slot]) == 1 else 0.75)
     _update_hud()
+
+func _active_gems() -> Array:
+    var found: Array = []
+    for slot in GEAR_SLOTS:
+        if not equipment.has(slot):
+            continue
+        var item: Dictionary = equipment[slot]
+        for gem in item.get("gems", []):
+            var id := int(gem)
+            if id >= 0 and id <= 2:
+                found.append(id)
+    return found.slice(0, 5)
+
+func _socketed_support_count() -> int:
+    var count := 0
+    for slot in GEAR_SLOTS:
+        if not equipment.has(slot):
+            continue
+        var item: Dictionary = equipment[slot]
+        var has_skill := false
+        for gem in item.get("gems", []):
+            if int(gem) >= 0 and int(gem) <= 2:
+                has_skill = true
+        if has_skill:
+            for gem in item.get("gems", []):
+                if int(gem) >= 3:
+                    count += 1
+    return count
+
+func _show_inventory() -> void:
+    inventory_open = true
+    menu_open = true
+    _clear_screen()
+    var backdrop := ColorRect.new()
+    backdrop.color = Color("#080b10ee")
+    backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    screen_root.add_child(backdrop)
+    _make_label(screen_root, "EQUIPMENT  /  GEM SOCKETS", Rect2(35, 18, 780, 50), 29)
+    _make_label(screen_root, "Click a gem below, then a matching empty socket. Click a filled socket to remove it.", Rect2(36, 69, 1050, 30), 16)
+    _make_button(screen_root, "CLOSE  [I]", Rect2(900, 20, 180, 48), _close_inventory)
+    inventory_info = _make_label(screen_root, "Select a gem from your bag.", Rect2(35, 105, 1000, 32), 17)
+    var columns := 2
+    for index in range(GEAR_SLOTS.size()):
+        var slot: String = GEAR_SLOTS[index]
+        var x := 35.0 + float(index % columns) * 470.0
+        var y := 148.0 + float(index / columns) * 82.0
+        var item: Dictionary = equipment.get(slot, {})
+        var item_name := str(item.get("name", "Empty"))
+        _make_label(screen_root, slot + ": " + item_name, Rect2(x, y, 450, 28), 17)
+        var sockets: Array = item.get("sockets", [])
+        var gems: Array = item.get("gems", [])
+        for socket in range(sockets.size()):
+            var socket_index := socket
+            var color := str(sockets[socket])
+            var gem_id := int(gems[socket])
+            var title := ("R" if color == "red" else ("G" if color == "green" else "B"))
+            if gem_id >= 0:
+                title = GEM_NAMES[gem_id]
+            var button := _make_button(screen_root, title, Rect2(x + float(socket) * 108.0, y + 29.0, 103, 40), func() -> void: _click_socket(slot, socket_index))
+            button.modulate = Color("#ffb0a0") if color == "red" else (Color("#a0ffc1") if color == "green" else Color("#a0c5ff"))
+    _make_label(screen_root, "GEM BAG  -  select a gem to socket", Rect2(35, 575, 700, 35), 20)
+    for i in range(gem_bag.size()):
+        var bag_index := i
+        var gem_id := int(gem_bag[i])
+        var button := _make_button(screen_root, GEM_NAMES[gem_id], Rect2(35 + float(i % 5) * 190.0, 615 + float(i / 5) * 49.0, 182, 43), func() -> void: _select_bag_gem(bag_index))
+        button.modulate = Color("#ffb0a0") if GEM_COLORS[gem_id] == "red" else (Color("#a0ffc1") if GEM_COLORS[gem_id] == "green" else Color("#a0c5ff"))
+
+func _select_bag_gem(index: int) -> void:
+    selected_gem = index
+    if is_instance_valid(inventory_info):
+        inventory_info.text = "Selected: " + GEM_NAMES[int(gem_bag[index])] + " - click a matching socket."
+
+func _click_socket(slot: String, index: int) -> void:
+    var item: Dictionary = equipment.get(slot, {})
+    if item.is_empty():
+        inventory_info.text = "No item equipped in that slot."
+        return
+    var gems: Array = item["gems"]
+    if int(gems[index]) >= 0:
+        gem_bag.append(int(gems[index]))
+        gems[index] = -1
+    elif selected_gem >= 0 and selected_gem < gem_bag.size():
+        var gem_id := int(gem_bag[selected_gem])
+        if GEM_COLORS[gem_id] != str(item["sockets"][index]):
+            inventory_info.text = "Socket color does not match this gem."
+            return
+        gems[index] = gem_id
+        gem_bag.remove_at(selected_gem)
+    else:
+        inventory_info.text = "Select a gem from the bag first."
+        return
+    equipment[slot] = item
+    selected_gem = -1
+    _save_characters()
+    _show_inventory()
+    _update_hud()
+
+func _close_inventory() -> void:
+    inventory_open = false
+    menu_open = false
+    screen_layer.queue_free()
+    _save_characters()
 
 func _mouse_ground() -> Vector3:
     var origin := camera.project_ray_origin(get_viewport().get_mouse_position())
@@ -725,6 +856,12 @@ func _spawn_gold(pos: Vector3) -> void:
 func _physics_process(delta: float) -> void:
     if menu_open:
         return
+    var inventory_pressed := Input.is_key_pressed(KEY_I)
+    if inventory_pressed and not inventory_key_held:
+        _show_inventory()
+        inventory_key_held = true
+        return
+    inventory_key_held = inventory_pressed
     if Input.is_key_pressed(KEY_P):
         _show_passive_tree()
         return
@@ -812,7 +949,8 @@ func _attack() -> void:
         var diff: Vector3 = enemy.position - player.position
         diff.y = 0
         if diff.length() <= 2.7 and forward.dot(diff.normalized()) > 0.15:
-            var health := int(enemy.get_meta("hp")) - 1 - damage_bonus
+            var supports := _socketed_support_count()
+            var health := int(enemy.get_meta("hp")) - 1 - damage_bonus - supports
             enemy.set_meta("hp", health)
             if health <= 0:
                 _spawn_gold(enemy.position)

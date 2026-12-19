@@ -38,6 +38,9 @@ var damage_bonus := 0
 var move_bonus := 0.0
 var class_pick := 0
 var name_edit: LineEdit
+var selection_stage: Node3D
+var selection_camera: Camera3D
+var selection_models: Array = []
 
 
 func _ready() -> void:
@@ -273,11 +276,87 @@ func _make_label(parent: Control, title: String, rect: Rect2, font_size := 20) -
  parent.add_child(label)
  return label
 
+func _clear_selection_stage() -> void:
+ if is_instance_valid(selection_stage):
+  selection_stage.queue_free()
+ selection_stage = null
+ selection_models.clear()
+ if is_instance_valid(selection_camera):
+  selection_camera.queue_free()
+ selection_camera = null
+ if is_instance_valid(camera):
+  camera.current = true
+
+func _stage_piece(parent: Node3D, position: Vector3, dimensions: Vector3, tint: Color) -> void:
+ _box(parent, position, dimensions, _material(tint))
+
+func _build_selection_stage() -> void:
+ _clear_selection_stage()
+ selection_stage = Node3D.new()
+ selection_stage.position = Vector3(0, 0, -65)
+ add_child(selection_stage)
+ var wood := Color("#302b28")
+ var iron := Color("#171c21")
+ for i in range(13):
+  _stage_piece(selection_stage, Vector3(0, -0.15, float(i) - 6.0), Vector3(15, 0.25, 0.9), wood)
+ for side in [-1, 1]:
+  for i in range(7):
+   _stage_piece(selection_stage, Vector3(float(side) * 7.0, 2.3, float(i) * 2.0 - 6.0), Vector3(0.25, 4.6, 0.2), iron)
+  for height in [0.7, 2.0, 3.7]:
+   _stage_piece(selection_stage, Vector3(float(side) * 7.0, height, 0), Vector3(0.22, 0.13, 14), iron)
+ _stage_piece(selection_stage, Vector3(0, 4.6, -6.5), Vector3(15, 0.5, 0.6), iron)
+ var palette := [Color("#3b4149"), Color("#514b3e"), Color("#3a4560"), Color("#4c354b"), Color("#494744"), Color("#58352f")]
+ for i in range(6):
+  var figure := Node3D.new()
+  figure.position = Vector3((float(i) - 2.5) * 2.25, 0, 0)
+  selection_stage.add_child(figure)
+  var skin := _material(Color("#81756c"))
+  var cloth := _material(palette[i])
+  var torso := MeshInstance3D.new()
+  var torso_mesh := CapsuleMesh.new()
+  torso_mesh.radius = 0.36 if i != 5 else 0.46
+  torso_mesh.height = 1.05
+  torso.mesh = torso_mesh
+  torso.material = cloth
+  torso.position.y = 1.35
+  figure.add_child(torso)
+  var head := MeshInstance3D.new()
+  var head_mesh := SphereMesh.new()
+  head_mesh.radius = 0.23
+  head.mesh = head_mesh
+  head.material = skin
+  head.position.y = 2.13
+  figure.add_child(head)
+  for side in [-1, 1]:
+   _stage_piece(figure, Vector3(float(side) * 0.19, 0.47, 0), Vector3(0.25, 0.92, 0.3), cloth.albedo_color)
+   _stage_piece(figure, Vector3(float(side) * 0.49, 1.28, 0), Vector3(0.22, 0.94, 0.25), skin.albedo_color)
+  selection_models.append(figure)
+ var key := OmniLight3D.new()
+ key.position = Vector3(-4, 4, 3)
+ key.light_color = Color("#edb77c")
+ key.light_energy = 2.0
+ key.omni_range = 20.0
+ selection_stage.add_child(key)
+ selection_camera = Camera3D.new()
+ selection_camera.position = selection_stage.position + Vector3(0, 2.7, 13.5)
+ add_child(selection_camera)
+ selection_camera.look_at(selection_stage.position + Vector3(0, 1.3, 0))
+ selection_camera.current = true
+
+func _focus_selection(index: int) -> void:
+ for i in range(selection_models.size()):
+  var figure: Node3D = selection_models[i]
+  figure.scale = Vector3.ONE * (1.12 if i == index else 1.0)
+ if is_instance_valid(selection_camera):
+  selection_camera.position = selection_stage.position + Vector3((float(index) - 2.5) * 0.9, 2.5, 11.0)
+  selection_camera.look_at(selection_stage.position + Vector3((float(index) - 2.5) * 1.3, 1.4, 0))
+
 func _show_character_screen() -> void:
  menu_open = true
+ _build_selection_stage()
  _clear_screen()
  var backdrop := ColorRect.new()
- backdrop.color = Color("#080b10f5")
+ backdrop.color = Color("#080b1088")
  screen_root.add_child(backdrop)
  backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
  var left := ColorRect.new()
@@ -313,9 +392,10 @@ func _select_slot(slot: int) -> void:
   _enter_character()
 
 func _show_creation() -> void:
+ _build_selection_stage()
  _clear_screen()
  var bg := ColorRect.new()
- bg.color = Color("#10141df2")
+ bg.color = Color("#10141d88")
  screen_root.add_child(bg)
  bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
  _make_label(screen_root, "CREATE YOUR EXILE", Rect2(70, 35, 850, 65), 36)
@@ -327,6 +407,7 @@ func _show_creation() -> void:
  name_edit.size = Vector2(430, 44)
  screen_root.add_child(name_edit)
  class_pick = 0
+ _focus_selection(class_pick)
  for i in range(6):
   var choice := i
   _make_button(screen_root, CLASSES[i], Rect2(70 + (i % 3) * 335, 230 + (i / 3) * 75, 315, 58), func() -> void: _choose_class(choice))
@@ -336,6 +417,7 @@ func _show_creation() -> void:
 
 func _choose_class(index: int) -> void:
  class_pick = index
+ _focus_selection(index)
  var label := screen_root.get_node_or_null("SelectedClass") as Label
  if label != null:
   label.text = "SELECTED: " + CLASSES[index] + "  |  STR %d  DEX %d  INT %d" % BASE_STATS[index]
@@ -350,6 +432,7 @@ func _create_character() -> void:
  _enter_character()
 
 func _enter_character() -> void:
+ _clear_selection_stage()
  var entry: Dictionary = characters[active_slot]
  level = int(entry.get("level", 1))
  xp = int(entry.get("xp", 0))

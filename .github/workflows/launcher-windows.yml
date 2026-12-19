@@ -1,0 +1,29 @@
+name: Ashenfall launcher Windows
+
+on:
+  push:
+    paths:
+      - 'Launcher/**'
+      - '.github/workflows/launcher-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Publish standalone launcher
+        shell: pwsh
+        run: |
+          dotnet publish Launcher/AshenfallLauncher/AshenfallLauncher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o launcher-dist
+          if (-not (Test-Path launcher-dist/AshenfallLauncher.exe)) { throw "Launcher executable missing" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AshenfallLauncher-Windows
+          path: launcher-dist/AshenfallLauncher.exe

@@ -624,7 +624,7 @@ func _setup_player() -> void:
 func _setup_camera() -> void:
     camera = Camera3D.new()
     camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-    camera.size = 21.0
+    camera.size = 11.5
     camera.rotation_degrees = Vector3(-55, 0, 0)
     camera.current = true
     add_child(camera)
@@ -749,7 +749,7 @@ func _aim_at_mouse() -> void:
         player.rotation.y = atan2(-diff.x, -diff.z)
 
 func _update_camera(delta: float) -> void:
-    var target := player.position + Vector3(0, 17, 12)
+    var target := player.position + Vector3(0, 11, 8)
     camera.position = camera.position.lerp(target, minf(1.0, delta * 8.0))
 
 func _attack() -> void:

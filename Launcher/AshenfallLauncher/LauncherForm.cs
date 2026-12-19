@@ -103,7 +103,7 @@ public sealed class LauncherForm : Form {
   try{
    using var response=await Http.GetAsync(ReleasesApi);response.EnsureSuccessStatusCode();
    using var doc=JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-   var latest=doc.RootElement.EnumerateArray().FirstOrDefault(x=>x.GetProperty("tag_name").GetString()?.StartsWith("build-")==true);
+   var latest=doc.RootElement.EnumerateArray().Where(x=>x.GetProperty("tag_name").GetString()?.StartsWith("build-")==true).OrderByDescending(x=>{var tag=x.GetProperty("tag_name").GetString()??"";return int.TryParse(tag.Split('-').ElementAtOrDefault(1),out var number)?number:-1;}).FirstOrDefault();
    overlayBody.Text=latest.ValueKind==JsonValueKind.Undefined?"No game patch notes published yet.":
     (latest.GetProperty("name").GetString()??"Latest Build")+"\n\n"+(latest.GetProperty("body").GetString()??"No patch notes provided.");
   }catch{overlayBody.Text="Patch notes are temporarily unavailable.";}
@@ -179,7 +179,7 @@ public sealed class LauncherForm : Form {
    status.Text="Checking latest release...";
    using var response=await Http.GetAsync(ReleasesApi);response.EnsureSuccessStatusCode();
    using var doc=JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-   var release=doc.RootElement.EnumerateArray().FirstOrDefault(x=>x.GetProperty("tag_name").GetString()?.StartsWith("build-")==true);
+   var release=doc.RootElement.EnumerateArray().Where(x=>x.GetProperty("tag_name").GetString()?.StartsWith("build-")==true).OrderByDescending(x=>{var tag=x.GetProperty("tag_name").GetString()??"";return int.TryParse(tag.Split('-').ElementAtOrDefault(1),out var number)?number:-1;}).FirstOrDefault();
    if(release.ValueKind==JsonValueKind.Undefined)throw new InvalidOperationException("No game release is available yet.");
    string version=(release.GetProperty("tag_name").GetString()??"").TrimStart('v');
    var assets=release.GetProperty("assets").EnumerateArray().ToList();

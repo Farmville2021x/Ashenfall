@@ -26,6 +26,7 @@ jobs:
           targetPlatform: StandaloneWindows64
           buildsPath: build
           buildName: Ashenfall
+          buildMethod: Ashenfall.Editor.AshenfallBuild.BuildWindows
 
       - name: Package Windows player
         if: startsWith(github.ref, 'refs/tags/v')

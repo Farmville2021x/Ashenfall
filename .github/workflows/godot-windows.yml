@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   windows:
@@ -46,3 +46,15 @@ jobs:
         with:
           name: Ashenfall-Windows-x64
           path: dist/Ashenfall-Windows-x64.zip
+
+      - name: Create checksums
+        run: |
+          cd dist
+          sha256sum Ashenfall-Windows-x64.zip > SHA256SUMS.txt
+      - name: Publish automatic game release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="build-${GITHUB_RUN_NUMBER}-${GITHUB_SHA:0:7}"
+          gh release create "$VERSION" dist/Ashenfall-Windows-x64.zip dist/SHA256SUMS.txt --title "Ashenfall $VERSION" --notes "Automated Godot Windows build from commit $GITHUB_SHA."

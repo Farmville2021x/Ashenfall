@@ -16,6 +16,9 @@ const GEAR_SLOTS := ["Weapon", "Offhand", "Helmet", "Chest", "Gloves", "Boots", 
 const GEM_NAMES := ["Heavy Strike", "Cleave", "Frost Slash", "Added Fire", "Brutality", "Faster Attacks", "Life Leech"]
 const GEM_COLORS := ["red", "red", "blue", "red", "red", "green", "red"]
 var equipment: Dictionary = {}
+const Loot := preload("res://scripts/loot.gd")
+var gear_bag: Array = []
+var bonuses := Loot.stats({})
 var gem_bag: Array = []
 var selected_gem := -1
 var inventory_open := false
@@ -162,6 +165,7 @@ func _save_characters() -> void:
   characters[active_slot]["gold"] = gold
   characters[active_slot]["passives"] = allocated.duplicate()
   characters[active_slot]["equipment"] = equipment.duplicate(true)
+  characters[active_slot]["gear_bag"] = gear_bag.duplicate(true)
   characters[active_slot]["gems"] = gem_bag.duplicate(true)
  var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
  if file != null:
@@ -252,7 +256,10 @@ func _apply_passives() -> void:
    "life", "strength": vitality_bonus += 5 * multiplier
    "damage", "intelligence": damage_bonus += multiplier
    "speed", "dexterity": move_bonus += 0.12 * multiplier
- max_hp = 100 + vitality_bonus
+ bonuses = Loot.stats(equipment)
+ damage_bonus += int(bonuses.damage)
+ move_bonus += 7.5 * float(bonuses.speed) / 100.0
+ max_hp = 100 + vitality_bonus + int(bonuses.life)
  hp = mini(hp, max_hp)
  _update_hud()
 
@@ -559,6 +566,7 @@ func _enter_character() -> void:
  xp = int(entry.get("xp", 0))
  gold = int(entry.get("gold", 0))
  equipment = entry.get("equipment", {}).duplicate(true)
+ gear_bag = entry.get("gear_bag", []).duplicate(true)
  gem_bag = entry.get("gems", []).duplicate(true)
  if equipment.is_empty():
   equipment = {
@@ -570,6 +578,13 @@ func _enter_character() -> void:
   }
   if gem_bag.is_empty():
    gem_bag = [1, 2, 3, 4, 5, 6]
+ for slot in equipment:
+  var piece: Dictionary = equipment[slot]
+  piece["slot"] = slot
+  if not piece.has("rarity"):
+   piece["rarity"] = "Common"
+   piece["armor"] = int(Loot.BASES[slot][1]) if Loot.BASES.has(slot) else 0
+   piece["affixes"] = {}
  allocated = entry.get("passives", []).duplicate()
  passive_points = maxi(0, level - 1 - allocated.size())
  hp = 100
@@ -701,7 +716,7 @@ func _use_potion(slot: int) -> void:
     if menu_open or hp <= 0 or potion_charges[slot] <= 0 or hp >= max_hp:
         return
     potion_charges[slot] -= 1
-    hp = mini(max_hp, hp + 35)
+    hp = mini(max_hp, hp + 35 + int(bonuses.flask))
     _update_hud()
 
 func _use_skill(slot: int) -> void:
@@ -711,8 +726,9 @@ func _use_skill(slot: int) -> void:
     if slot >= active.size():
         return
     _aim_at_mouse()
-    _attack()
-    skill_cooldowns[slot] = 0.38 if int(active[slot]) == 0 else (0.6 if int(active[slot]) == 1 else 0.75)
+    var pace := 1.0 + float(bonuses.haste)/100.0
+    _attack(_socketed_support_count(slot), pace)
+    skill_cooldowns[slot] = (0.38 if int(active[slot]) == 0 else (0.6 if int(active[slot]) == 1 else 0.75)) / pace
     _update_hud()
 
 func _active_gems() -> Array:
@@ -727,21 +743,63 @@ func _active_gems() -> Array:
                 found.append(id)
     return found.slice(0, 5)
 
-func _socketed_support_count() -> int:
-    var count := 0
+func _socketed_support_count(skill: int) -> int:
     for slot in GEAR_SLOTS:
-        if not equipment.has(slot):
-            continue
-        var item: Dictionary = equipment[slot]
-        var has_skill := false
-        for gem in item.get("gems", []):
-            if int(gem) >= 0 and int(gem) <= 2:
-                has_skill = true
-        if has_skill:
-            for gem in item.get("gems", []):
-                if int(gem) >= 3:
-                    count += 1
-    return count
+        var item: Dictionary = equipment.get(slot,{})
+        for i in range(item.get("gems",[]).size()):
+            var id := int(item.gems[i])
+            if id >= 0 and id <= 2:
+                if skill == 0:
+                    return Loot.support_count(item,i)
+                skill -= 1
+    return 0
+
+func _equip_drop(index: int) -> void:
+    var item: Dictionary = gear_bag[index]
+    var slot: String = item.slot
+    if equipment.has(slot):
+        gear_bag[index] = equipment[slot]
+    else:
+        gear_bag.remove_at(index)
+    equipment[slot] = item
+    selected_gem = -1
+    _apply_passives()
+    _save_characters()
+
+func _drop_gear(pos: Vector3, item: Dictionary) -> void:
+    var pickup := Area3D.new()
+    pickup.set_meta("gear", item)
+    var tint: Color = Loot.TINT[item.rarity]
+    var shard := _box(pickup, Vector3(0,0.32,0),Vector3(0.22,0.36,0.22),_material(tint,true))
+    shard.rotation_degrees.z = 45
+    var tag := Label3D.new()
+    tag.text = item.rarity + " " + item.name
+    tag.modulate = tint
+    tag.font_size = 28
+    tag.outline_size = 9
+    tag.pixel_size = 0.009
+    tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+    tag.no_depth_test = true
+    tag.position.y = 0.95
+    pickup.add_child(tag)
+    pickup.position = pos
+    add_child(pickup)
+    pickups.append(pickup)
+
+func _collect_gear(pickup: Area3D) -> bool:
+    # Leave enough cells to remove every gem, including gems in spare items.
+    var used := gear_bag.size() + gem_bag.size()
+    for item in equipment.values() + gear_bag:
+        for gem in item.gems:
+            if int(gem) >= 0:
+                used += 1
+    if used >= 60:
+        var label := pickup.get_child(-1) as Label3D
+        label.text = "Bag full"
+        return false
+    gear_bag.append(pickup.get_meta("gear"))
+    _save_characters()
+    return true
 
 func _unhandled_key_input(event: InputEvent) -> void:
     if inventory_open and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_I:
@@ -881,17 +939,26 @@ func _physics_process(delta: float) -> void:
             enemy.move_and_slide()
         var timer := float(enemy.get_meta("hit_timer")) - delta
         if distance < 1.5 and timer <= 0:
-            hp = maxi(0, hp - 8)
+            if rng.randf()*100.0 >= float(bonuses.dodge):
+                var hit := maxi(1,roundi(800.0/(100.0+float(bonuses.armor))))
+                hp = maxi(0, hp - hit)
             timer = 1.1
             _update_hud()
             if hp == 0:
                 health_label.text = "FALLEN - Press F to restart"
         enemy.set_meta("hit_timer", timer)
     for pickup in pickups.duplicate():
-        if is_instance_valid(pickup) and player.position.distance_to(pickup.position) < 2.2:
+        if not is_instance_valid(pickup):
+            continue
+        var ground_distance: float = ((player.position - pickup.position) * Vector3(1,0,1)).length()
+        if ground_distance < 2.2:
+            if pickup.has_meta("gear"):
+                if ground_distance > 1.1 or not _collect_gear(pickup):
+                    continue
+            else:
+                gold += roundi(rng.randi_range(3,12)*(1.0+float(bonuses.gold)/100.0))
             pickups.erase(pickup)
             pickup.queue_free()
-            gold += rng.randi_range(3, 12)
             _update_hud()
 
 func _aim_at_mouse() -> void:
@@ -905,9 +972,9 @@ func _update_camera(delta: float) -> void:
     var target := player.position + Vector3(0, 11, 8)
     camera.position = camera.position.lerp(target, minf(1.0, delta * 8.0))
 
-func _attack() -> void:
-    attack_cooldown = 0.38
-    attack_lock = 0.38
+func _attack(supports: int, pace: float) -> void:
+    attack_cooldown = 0.38 / pace
+    attack_lock = attack_cooldown
     player.velocity = Vector3.ZERO
     if is_instance_valid(knight_actor):
         knight_actor.swing = attack_cooldown
@@ -918,11 +985,16 @@ func _attack() -> void:
         var diff: Vector3 = enemy.position - player.position
         diff.y = 0
         if diff.length() <= 2.7 and forward.dot(diff.normalized()) > 0.15:
-            var supports := _socketed_support_count()
-            var health := int(enemy.get_meta("hp")) - 1 - damage_bonus - supports
+            var damage := 1 + damage_bonus + supports
+            if rng.randf()*100.0 < float(bonuses.crit):
+                damage *= 2
+            var health := int(enemy.get_meta("hp")) - damage
             enemy.set_meta("hp", health)
             if health <= 0:
                 _spawn_gold(enemy.position)
+                hp = mini(max_hp,hp+int(bonuses.on_kill))
+                if rng.randf() < Loot.DROP_CHANCE:
+                    _drop_gear(enemy.position,Loot.roll(rng,level))
                 enemies.erase(enemy)
                 enemy.queue_free()
                 kills += 1

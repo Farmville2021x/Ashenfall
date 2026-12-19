@@ -1,5 +1,6 @@
 extends Control
 
+const Loot := preload("res://scripts/loot.gd")
 const FRAME := preload("res://ui/frame.svg")
 const ART := preload("res://ui/reliquary.webp")
 const GEMS := preload("res://ui/gems.svg")
@@ -32,12 +33,21 @@ func _ready() -> void:
         pointer = Vector2(-1,-1)
         queue_redraw())
     _fit()
+    _rebuild()
+
+func _rebuild() -> void:
+    sockets.clear()
     for slot in SLOTS:
         var item: Dictionary = game.equipment.get(slot, {})
         var rect: Rect2 = SLOTS[slot]
         var colors: Array = item.get("sockets", [])
         for i in range(colors.size()):
             var p := rect.position + ORIGIN + Vector2(18, rect.size.y * 0.5 + (i - (colors.size()-1)*0.5)*35)
+            if colors.size()*35 > rect.size.y:
+                var row := floori(i/2.0)
+                var col := i%2 if row%2 == 0 else 1-i%2
+                var step := minf(40.0,(rect.size.y-26)/maxf(1,ceilf(colors.size()/2.0)-1))
+                p = ORIGIN + rect.position + Vector2(16+col*46,14+row*step)
             sockets.append({"p":p, "slot":slot, "index":i, "color":colors[i]})
 
 func _fit() -> void:
@@ -61,14 +71,31 @@ func _gui_input(event: InputEvent) -> void:
         return
     accept_event()
     message = ""
+    var bag_index: int = _cell() - game.gem_bag.size()
+    var on_gear: bool = bag_index >= 0 and bag_index < game.gear_bag.size()
     if event.button_index == MOUSE_BUTTON_RIGHT:
         game.selected_gem = -1
+        if on_gear and event.shift_pressed:
+            var piece: Dictionary = game.gear_bag[bag_index]
+            if piece.gems.any(func(id): return int(id) >= 0):
+                message = "Equip this item and remove its gems before selling."
+                return
+            game.gear_bag.remove_at(bag_index)
+            game.gold += 5
+            game._save_characters()
+            message = "Sold for 5 gold    •    %d gold" % game.gold
     elif event.button_index == MOUSE_BUTTON_LEFT:
         if CLOSE.has_point(pointer):
             game._close_inventory()
             return
+        if on_gear:
+            game._equip_drop(bag_index)
+            _rebuild()
+            if game._active_gems().is_empty():
+                message = "No active skill. Re-equip the previous item to retrieve its gem."
+            return
         for socket in sockets:
-            if pointer.distance_to(socket.p) <= 17:
+            if pointer.distance_to(socket.p) <= 15:
                 message = game._click_socket(socket.slot, socket.index)
                 return
         var cell := _cell()
@@ -84,6 +111,7 @@ func _draw() -> void:
     draw_string(serif, Vector2(16,40), "I", HORIZONTAL_ALIGNMENT_CENTER,36,20,GOLD)
     if CLOSE.has_point(pointer):
         draw_circle(Vector2(626,33),18,Color(1,0.6,0.2,0.25))
+    var inspect: Dictionary = {}
     var title := ""
     var detail := ""
     var tint := GOLD
@@ -95,7 +123,10 @@ func _draw() -> void:
         var item: Dictionary = game.equipment.get(slot,{})
         if item.is_empty() and slot in ["Weapon","Chest","Helmet","Gloves","Boots"]:
             draw_rect(rect.grow(-4), Color("#090808"))
+        if item.has("rarity"):
+            draw_rect(rect.grow(-2),Color(Loot.TINT[item.rarity],0.65),false,1.5)
         if rect.has_point(pointer):
+            inspect = item
             draw_rect(rect, GOLD, false, 1.5)
             title = item.get("name",slot)
             detail = slot if not item.is_empty() else "Empty slot"
@@ -113,15 +144,17 @@ func _draw() -> void:
     for i in range(1,sockets.size()):
         var a := sockets[i-1]
         var b := sockets[i]
-        if a.slot == b.slot:
+        if a.slot == b.slot and Loot.linked(game.equipment[a.slot],a.index):
             draw_line(a.p,b.p,INK,8)
             draw_line(a.p,b.p,GOLD,4)
     for socket in sockets:
         var p: Vector2 = socket.p
         var color: Color = COLORS[socket.color]
         var gem := int(game.equipment[socket.slot].gems[socket.index])
-        var hover := pointer.distance_to(p) <= 17
+        var hover := pointer.distance_to(p) <= 15
         var matches: bool = gem < 0 and current >= 0 and game.GEM_COLORS[current] == socket.color
+        draw_set_transform(p,0.0,Vector2.ONE * 0.81)
+        p = Vector2.ZERO
         if matches or hover:
             draw_circle(p,18,GOLD,true,-1,true)
         draw_circle(p,16,INK,true,-1,true)
@@ -136,7 +169,9 @@ func _draw() -> void:
             _gem(gem,p,25)
         elif matches:
             draw_circle(p,9,Color(color,0.55))
+        draw_set_transform(Vector2.ZERO,0.0,Vector2.ONE)
         if hover:
+            inspect = {}
             title = game.GEM_NAMES[gem] if gem >= 0 else str(socket.color).capitalize()+" socket"
             detail = "Click to remove" if gem >= 0 else ("Click to insert" if matches else "Select a matching gem")
             tint = color
@@ -152,13 +187,29 @@ func _draw() -> void:
             title = game.GEM_NAMES[id]
             detail = str(game.GEM_COLORS[id]).capitalize() + (" skill gem" if id < 3 else " support gem")
             tint = COLORS[game.GEM_COLORS[id]]
-    var hint := "Select a gem    •    Click a filled socket to remove it"
+    for i in range(game.gear_bag.size()):
+        var item: Dictionary = game.gear_bag[i]
+        var index: int = game.gem_bag.size() + i
+        var rect := Rect2(GRID + Vector2(index%12,floori(index/12.0))*52,Vector2(52,52))
+        var shade: Color = Loot.TINT[item.rarity]
+        draw_rect(rect.grow(-1),Color(shade,0.15))
+        var source: Rect2 = SLOTS[item.slot]
+        source.position *= 2.0
+        source.size *= 2.0
+        var dims := source.size * (46.0/maxf(source.size.x,source.size.y))
+        draw_texture_rect_region(ART,Rect2(rect.get_center()-dims/2,dims),source)
+        draw_rect(rect.grow(-1),shade,false,2 if cell == index else 1)
+        if cell == index:
+            inspect = item
+    var hint := "Click gear to equip    •    Click a gem to socket or remove"
     if current >= 0:
         hint = game.GEM_NAMES[current] + "    •    Choose a lit socket    •    RMB cancels"
     if not message.is_empty():
         hint = message
     draw_string(ThemeDB.fallback_font,Vector2(10,798),hint,HORIZONTAL_ALIGNMENT_CENTER,640,17,GOLD)
-    if not title.is_empty():
+    if not inspect.is_empty():
+        _item_tip(inspect,cell >= 0)
+    elif not title.is_empty():
         var tip := Vector2(-308,clampf(pointer.y-45,8,710))
         if position.x < 308*scale.x:
             tip.x = 8 if pointer.x > 330 else 352
@@ -168,3 +219,37 @@ func _draw() -> void:
         draw_rect(box.grow(-5),Color("#624729"),false,1)
         draw_string(serif,tip+Vector2(6,36),title,HORIZONTAL_ALIGNMENT_CENTER,288,21,tint)
         draw_string(ThemeDB.fallback_font,tip+Vector2(6,64),detail,HORIZONTAL_ALIGNMENT_CENTER,288,17,Color.WHITE)
+
+func _item_tip(item: Dictionary, bag: bool) -> void:
+    var shade: Color = Loot.TINT[item.rarity]
+    var rows := PackedStringArray()
+    rows.append(item.rarity + "   •   " + item.slot + ("   •   Equipped" if not bag else ""))
+    if item.slot == "Weapon":
+        rows.append("Base weapon bonus   +%d damage" % int(item.get("power",0)))
+    else:
+        rows.append("Base armor   %d" % int(item.armor))
+    rows.append(Loot.layout(item))
+    for key in item.affixes:
+        rows.append(Loot.MODS[key][2] % int(item.affixes[key]))
+    var filled := 0
+    for gem in item.gems:
+        if int(gem) >= 0:
+            filled += 1
+    if filled > 0:
+        rows.append("%d socketed gem%s" % [filled,"" if filled == 1 else "s"])
+    if bag:
+        rows.append("Click to equip" if filled > 0 else "Click to equip   •   Shift + RMB to sell")
+    var height := 64.0 + rows.size()*24
+    var tip := Vector2(-350,clampf(pointer.y-height*0.5,8,804-height))
+    if position.x < 350*scale.x:
+        tip.x = 4 if pointer.x > 330 else 316
+    var box := Rect2(tip,Vector2(340,height))
+    draw_rect(box,Color("#0c0a09fc"))
+    draw_rect(box,shade,false,2)
+    draw_rect(box.grow(-5),Color("#624729"),false,1)
+    draw_string(serif,tip+Vector2(6,33),item.name,HORIZONTAL_ALIGNMENT_CENTER,328,22,shade)
+    for i in range(rows.size()):
+        var color := GOLD if i < 3 else Color("#a7caff")
+        if bag and i == rows.size()-1:
+            color = Color.WHITE
+        draw_string(ThemeDB.fallback_font,tip+Vector2(5,59+i*24),rows[i],HORIZONTAL_ALIGNMENT_CENTER,330,16,color)

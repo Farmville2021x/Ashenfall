@@ -2,6 +2,13 @@ extends Node3D
 
 const ARENA_SIZE := 24.0
 const ACT_ONE_SPAWN := Vector3(0.0, 0.0, 5.5)
+const ASHEN_OUTSKIRTS := Vector3(0.0, 0.0, 68.0)
+var in_outskirts := false
+var quest_stage := 0
+var quest_kills := 0
+var interact_held := false
+var quest_hint: Label
+var dialog_layer: CanvasLayer
 const TOWN_SAFE_RADIUS := 18.5
 var player: CharacterBody3D
 var camera: Camera3D
@@ -118,6 +125,7 @@ func _setup_world() -> void:
         _box(self, Vector3(x, 0.35, z), Vector3(rng.randf_range(0.6, 1.8), 0.7, rng.randf_range(0.6, 1.8)), wall_mat)
     # Starter settlement blockout: a safe, readable hub around the spawn point.
     _build_starter_town()
+    _build_outskirts()
     var light := DirectionalLight3D.new()
     light.rotation_degrees = Vector3(-55, -25, 0)
     light.light_energy = 1.2
@@ -184,7 +192,9 @@ func _build_starter_town() -> void:
         _box(self,Vector3(x,1.5,19),Vector3(2,3,2),iron)
         _box(self,Vector3(x,3.15,19),Vector3(2.5,0.4,2.5),wood)
     _box(self,Vector3(0,3.6,19),Vector3(10,0.7,0.8),wood)
-    _town_sign(Vector3(0,4.5,19),"THE ASHEN GATE")
+    _town_sign(Vector3(0,4.5,19),"THE ASHEN GATE  /  [E] TO OUTSKIRTS")
+    _box(self,Vector3(2,0.6,5),Vector3(0.6,1.2,0.6),_material(Color("#6c6259")))
+    _town_sign(Vector3(2,2.2,5),"ELDER MORWEN  [E]")
     for x in [-8.0,8.0]:
         for z in [-4.0,4.0]:
             _box(self,Vector3(x,0.65,z),Vector3(0.22,1.3,0.22),wood)
@@ -194,6 +204,107 @@ func _build_starter_town() -> void:
             torch.light_energy = 1.4
             torch.omni_range = 4.5
             add_child(torch)
+
+func _build_outskirts() -> void:
+    var earth := _material(Color("#292d2c"))
+    var stone := _material(Color("#4b4a43"))
+    _box(self,Vector3(0,-0.3,68),Vector3(47,0.6,47),earth)
+    for i in range(38):
+        var x := rng.randf_range(-21,21)
+        var z := rng.randf_range(48,89)
+        if absf(x) < 4.0:
+            continue
+        _box(self,Vector3(x,0.4,z),Vector3(rng.randf_range(0.4,1.6),0.8,rng.randf_range(0.4,1.6)),stone)
+    _box(self,Vector3(0,0.03,68),Vector3(5,0.07,44),stone)
+    _town_sign(Vector3(0,2.8,47),"ACT I  /  THE ASHEN OUTSKIRTS")
+    _town_sign(Vector3(0,1.8,89),"RETURN TO ASHENFALL  [E]")
+
+func _transition_zone(to_outskirts: bool) -> void:
+    in_outskirts = to_outskirts
+    player.position = ASHEN_OUTSKIRTS if to_outskirts else ACT_ONE_SPAWN
+    move_target = player.position
+    moving_to_target = false
+    player.velocity = Vector3.ZERO
+    for enemy in enemies:
+        if is_instance_valid(enemy):
+            enemy.queue_free()
+    enemies.clear()
+    for pickup in pickups:
+        if is_instance_valid(pickup):
+            pickup.queue_free()
+    pickups.clear()
+    if in_outskirts:
+        for i in range(8):
+            _spawn_enemy()
+    _update_camera(1.0)
+    _update_quest_hint()
+
+func _npc_dialog(title: String, body: String, action: String, callback: Callable) -> void:
+    menu_open = true
+    dialog_layer = CanvasLayer.new()
+    dialog_layer.layer = 25
+    add_child(dialog_layer)
+    var shade := ColorRect.new()
+    shade.color = Color("#0b0b10dc")
+    shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    shade.mouse_filter = Control.MOUSE_FILTER_STOP
+    dialog_layer.add_child(shade)
+    var box := PanelContainer.new()
+    box.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+    box.position = Vector2(-280,-150)
+    box.custom_minimum_size = Vector2(560,300)
+    dialog_layer.add_child(box)
+    var content := VBoxContainer.new()
+    content.add_theme_constant_override("separation",18)
+    box.add_child(content)
+    var heading := Label.new()
+    heading.text = title
+    heading.add_theme_font_size_override("font_size",28)
+    content.add_child(heading)
+    var story := Label.new()
+    story.text = body
+    story.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+    story.custom_minimum_size = Vector2(530,130)
+    content.add_child(story)
+    var confirm := Button.new()
+    confirm.text = action
+    content.add_child(confirm)
+    confirm.pressed.connect(func() -> void:
+        dialog_layer.queue_free()
+        menu_open = false
+        callback.call()
+        _update_quest_hint())
+
+func _talk_to_elder() -> void:
+    if quest_stage == 0:
+        _npc_dialog("ELDER MORWEN  /  THE FALLEN ROAD","The Ashen Gate has fallen silent. Hollows stalk the outskirts. Clear five of them, then return to me.","ACCEPT QUEST",func() -> void:
+            quest_stage = 1
+            quest_kills = 0
+            _save_characters())
+    elif quest_stage == 1 and quest_kills < 5:
+        _npc_dialog("ELDER MORWEN","The road remains unsafe. Defeat %d more Hollows in the Ashen Outskirts." % (5-quest_kills),"RETURN",func() -> void: pass)
+    elif quest_stage == 1:
+        _npc_dialog("ELDER MORWEN  /  QUEST COMPLETE","You have given our people a fighting chance. Take this gold for your courage.","CLAIM 100 GOLD",func() -> void:
+            gold += 100
+            quest_stage = 2
+            _save_characters())
+    else:
+        _npc_dialog("ELDER MORWEN","The road is open. More of the Ashenfall story will follow.","CLOSE",func() -> void: pass)
+
+func _update_quest_hint() -> void:
+    if not is_instance_valid(quest_hint):
+        return
+    var objective := "Speak to Elder Morwen" if quest_stage == 0 else ("Slay Hollows: %d / 5" % quest_kills if quest_stage == 1 else "The Fallen Road — Complete")
+    var interaction := ""
+    if in_outskirts:
+        if player.position.z > 85:
+            interaction = "  |  E: Return to town"
+    else:
+        if player.position.distance_to(Vector3(2,0,5)) < 3.2:
+            interaction = "  |  E: Talk to Elder Morwen"
+        elif player.position.z > 16:
+            interaction = "  |  E: Enter Ashen Outskirts"
+    quest_hint.text = "ACT I — NORMAL  |  " + objective + interaction
 
 func _make_body(color: Color, radius: float) -> CharacterBody3D:
     var body := CharacterBody3D.new()
@@ -230,6 +341,8 @@ func _save_characters() -> void:
   characters[active_slot]["level"] = level
   characters[active_slot]["xp"] = xp
   characters[active_slot]["gold"] = gold
+  characters[active_slot]["act1_quest_stage"] = quest_stage
+  characters[active_slot]["act1_quest_kills"] = quest_kills
   characters[active_slot]["passives"] = allocated.duplicate()
   characters[active_slot]["equipment"] = equipment.duplicate(true)
   characters[active_slot]["gear_bag"] = gear_bag.duplicate(true)
@@ -626,6 +739,7 @@ func _create_character() -> void:
 
 func _enter_character() -> void:
  _clear_selection_stage()
+ in_outskirts = false
  # All new and returning characters enter through the Act I settlement.
  player.position = ACT_ONE_SPAWN
  player.velocity = Vector3.ZERO
@@ -638,6 +752,9 @@ func _enter_character() -> void:
  level = int(entry.get("level", 1))
  xp = int(entry.get("xp", 0))
  gold = int(entry.get("gold", 0))
+ quest_stage = int(entry.get("act1_quest_stage",0))
+ quest_kills = int(entry.get("act1_quest_kills",0))
+ _update_quest_hint()
  equipment = entry.get("equipment", {}).duplicate(true)
  gear_bag = entry.get("gear_bag", []).duplicate(true)
  gem_bag = entry.get("gems", []).duplicate(true)
@@ -773,6 +890,13 @@ func _setup_ui() -> void:
         button.pressed.connect(func() -> void: _use_potion(slot))
         potion_bar.add_child(button)
         potion_buttons.append(button)
+    quest_hint = Label.new()
+    quest_hint.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+    quest_hint.position = Vector2(20,20)
+    quest_hint.add_theme_font_size_override("font_size",18)
+    quest_hint.add_theme_color_override("font_color",Color("#efd4a3"))
+    gameplay_hud_layer.add_child(quest_hint)
+    _update_quest_hint()
     _update_hud()
 
 func _update_hud() -> void:
@@ -929,17 +1053,15 @@ func _mouse_ground() -> Vector3:
     return origin + ray * maxf(0.0, distance)
 
 func _spawn_enemy() -> void:
-    if enemies.size() >= 15:
+    if not in_outskirts or enemies.size() >= 15:
         return
     var enemy := _make_body(Color("#a74650"), 0.43)
     enemy.name = "Hollow"
-    var pos := Vector3(rng.randf_range(-20, 20), 0, rng.randf_range(-20, 20))
+    var pos := Vector3(rng.randf_range(-20, 20), 0, rng.randf_range(49, 88))
     if pos.distance_to(player.position) < 8:
-        pos = player.position + Vector3(rng.randf_range(8, 12), 0, rng.randf_range(8, 12))
+        pos.z = 85.0 if player.position.z < 70.0 else 52.0
     # Hostile spawns belong outside the Act I town square.
-    if absf(pos.x) < TOWN_SAFE_RADIUS and absf(pos.z) < TOWN_SAFE_RADIUS:
-        pos = Vector3(rng.randf_range(-21.0,-19.5),0,rng.randf_range(-21.0,21.0))
-    enemy.position = pos.clamp(Vector3(-22, 0, -22), Vector3(22, 0, 22))
+    enemy.position = pos.clamp(Vector3(-22, 0, 48), Vector3(22, 0, 89))
     enemy.set_meta("hp", 3)
     enemy.set_meta("hit_timer", 0.0)
     enemies.append(enemy)
@@ -970,6 +1092,17 @@ func _physics_process(delta: float) -> void:
     if Input.is_key_pressed(KEY_P):
         _show_passive_tree()
         return
+    var interact := Input.is_key_pressed(KEY_E)
+    if interact and not interact_held:
+        if in_outskirts and player.position.z > 85:
+            _transition_zone(false)
+        elif not in_outskirts and player.position.z > 16:
+            _transition_zone(true)
+        elif not in_outskirts and player.position.distance_to(Vector3(2,0,5)) < 3.2:
+            _talk_to_elder()
+    interact_held = interact
+    if menu_open:
+        return
     if hp <= 0:
         if Input.is_key_pressed(KEY_F):
             get_tree().reload_current_scene()
@@ -988,7 +1121,8 @@ func _physics_process(delta: float) -> void:
     player.velocity = move_delta.normalized() * (7.5 + move_bonus) if moving_to_target and attack_lock <= 0.0 else Vector3.ZERO
     player.move_and_slide()
     player.position.x = clampf(player.position.x, -22, 22)
-    player.position.z = clampf(player.position.z, -22, 22)
+    player.position.z = clampf(player.position.z, 46, 90) if in_outskirts else clampf(player.position.z, -22, 22)
+    _update_quest_hint()
     if player.velocity.length() > 0.1:
         player.rotation.y = atan2(-player.velocity.x, -player.velocity.z)
     if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
@@ -1012,11 +1146,11 @@ func _physics_process(delta: float) -> void:
             continue
         var offset: Vector3 = player.position - enemy.position
         var distance: float = offset.length()
-        if distance > 1.25 and not (absf(player.position.x) < TOWN_SAFE_RADIUS and absf(player.position.z) < TOWN_SAFE_RADIUS):
+        if distance > 1.25 and in_outskirts:
             enemy.velocity = offset.normalized() * 2.6
             enemy.move_and_slide()
         var timer := float(enemy.get_meta("hit_timer")) - delta
-        if distance < 1.5 and timer <= 0 and not (absf(player.position.x) < TOWN_SAFE_RADIUS and absf(player.position.z) < TOWN_SAFE_RADIUS):
+        if distance < 1.5 and timer <= 0 and in_outskirts:
             if rng.randf()*100.0 >= float(bonuses.dodge):
                 var hit := maxi(1,roundi(800.0/(100.0+float(bonuses.armor))))
                 hp = maxi(0, hp - hit)
@@ -1076,6 +1210,9 @@ func _attack(supports: int, pace: float) -> void:
                 enemies.erase(enemy)
                 enemy.queue_free()
                 kills += 1
+                if in_outskirts and quest_stage == 1:
+                    quest_kills = mini(5,quest_kills+1)
+                    _update_quest_hint()
                 xp += 25
                 if xp >= level * 100:
                     xp -= level * 100

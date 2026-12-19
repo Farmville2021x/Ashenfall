@@ -141,39 +141,78 @@ func _save_characters() -> void:
   file.store_string(JSON.stringify(characters))
 
 func _generate_tree() -> void:
- # Data-driven radial graph: each node stores its coordinates, modifiers, and links.
+ # Six asymmetric territories: curved highways, spiraling clusters and offshoots.
+ # Stable deterministic IDs preserve existing character allocations.
  tree_nodes.clear()
  tree_edges.clear()
  var kinds := ["strength", "dexterity", "intelligence", "life", "damage", "speed"]
- for ring in range(1, 11):
-  var count := ring * 12
-  for j in range(count):
-   var angle := TAU * float(j) / float(count)
+ var hubs: Array = []
+ for sector in range(6):
+  var angle := TAU * float(sector) / 6.0 - PI * 0.5
+  var hub := tree_nodes.size()
+  hubs.append(hub)
+  var hp := Vector2.from_angle(angle) * 175.0
+  tree_nodes.append({"id": hub, "pos": [hp.x, hp.y], "kind": "start", "tier": "start", "links": []})
+ # Winding spokes: the main paths curve rather than following straight radii.
+ var spokes: Array = []
+ for sector in range(6):
+  var path: Array = []
+  var base := TAU * float(sector) / 6.0 - PI * 0.5
+  var previous: int = int(hubs[sector])
+  for step in range(1, 41):
+   var radius := 175.0 + float(step) * 18.0
+   var angle := base + sin(float(step) * 0.22 + float(sector) * 1.7) * 0.18 + float(step) * 0.003 * (1.0 if sector % 2 == 0 else -1.0)
+   var pos := Vector2.from_angle(angle) * radius
    var id := tree_nodes.size()
-   var pos := Vector2(cos(angle), sin(angle)) * float(ring) * 85.0
-   var kind: String = kinds[(j + ring) % kinds.size()]
-   var tier := "small"
-   if ring >= 3 and j % 17 == 0:
-    tier = "keystone"
-   elif j % 7 == 0:
-    tier = "notable"
-   var node := {"id": id, "pos": [pos.x, pos.y], "kind": kind, "tier": tier, "links": []}
-   tree_nodes.append(node)
-   if j > 0:
-    _link_tree(id, id - 1)
-   if j == count - 1:
-    _link_tree(id, id - j)
-   if ring > 1 and j % 3 == 0:
-    var previous_start := (ring - 2) * (ring - 1) * 6
-    var previous_count := (ring - 1) * 12
-    var nearest := previous_start + int(round(float(j) / float(count) * float(previous_count))) % previous_count
-    _link_tree(id, nearest)
- # Six starting hubs share the same central network.
- for i in range(6):
-  var angle := TAU * float(i) / 6.0
-  var start := tree_nodes.size()
-  tree_nodes.append({"id": start, "pos": [cos(angle) * 40.0, sin(angle) * 40.0], "kind": "start", "tier": "start", "links": []})
-  _link_tree(start, i * 2)
+   var tier := "notable" if step % 11 == 0 else "small"
+   tree_nodes.append({"id": id, "pos": [pos.x, pos.y], "kind": kinds[(step + sector) % 6], "tier": tier, "links": []})
+   _link_tree(previous, id)
+   path.append(id)
+   previous = id
+  spokes.append(path)
+ # Organic side clusters spiral out of the highways, with forks and dead ends.
+ for sector in range(6):
+  var path: Array = spokes[sector]
+  for cluster in range(9):
+   var anchor: int = int(path[3 + cluster * 4])
+   var anchor_pos := Vector2(float(tree_nodes[anchor]["pos"][0]), float(tree_nodes[anchor]["pos"][1]))
+   var direction := anchor_pos.angle() + (0.85 if (cluster + sector) % 2 == 0 else -0.85)
+   var previous := anchor
+   var length := 7 + (cluster * 3 + sector) % 8
+   for step in range(length):
+    var spiral_angle := direction + float(step) * (0.29 if cluster % 2 == 0 else -0.29)
+    var distance := 30.0 + float(step) * 12.0
+    var pos := anchor_pos + Vector2.from_angle(spiral_angle) * distance
+    var id := tree_nodes.size()
+    var tier := "keystone" if step == length - 1 and cluster % 3 == 0 else ("notable" if step == length - 2 else "small")
+    tree_nodes.append({"id": id, "pos": [pos.x, pos.y], "kind": kinds[(cluster + step + sector) % 6], "tier": tier, "links": []})
+    _link_tree(previous, id)
+    previous = id
+   if cluster % 3 == 1:
+    var fork := previous
+    for step in range(4):
+     var pos := anchor_pos + Vector2.from_angle(direction - 0.65) * (75.0 + step * 22.0)
+     var id := tree_nodes.size()
+     tree_nodes.append({"id": id, "pos": [pos.x, pos.y], "kind": kinds[(sector + cluster + 2) % 6], "tier": "notable" if step == 3 else "small", "links": []})
+     _link_tree(fork if step == 0 else id - 1, id)
+ # Sparse bridges connect territories without forcing concentric rings.
+ for sector in range(6):
+  var here: Array = spokes[sector]
+  var next: Array = spokes[(sector + 1) % 6]
+  for depth in [11, 25, 38]:
+   var left: int = int(here[depth])
+   var right: int = int(next[depth])
+   var start_pos := Vector2(float(tree_nodes[left]["pos"][0]), float(tree_nodes[left]["pos"][1]))
+   var end_pos := Vector2(float(tree_nodes[right]["pos"][0]), float(tree_nodes[right]["pos"][1]))
+   var previous := left
+   for step in range(1, 7):
+    var t := float(step) / 7.0
+    var pos := start_pos.lerp(end_pos, t) + Vector2.from_angle((start_pos + end_pos).angle()) * sin(t * PI) * (30.0 if depth == 25 else -25.0)
+    var id := tree_nodes.size()
+    tree_nodes.append({"id": id, "pos": [pos.x, pos.y], "kind": kinds[(sector + depth + step) % 6], "tier": "notable" if step == 4 else "small", "links": []})
+    _link_tree(previous, id)
+    previous = id
+   _link_tree(previous, right)
 
 func _link_tree(a: int, b: int) -> void:
  if a < 0 or b < 0 or a == b:
@@ -183,7 +222,7 @@ func _link_tree(a: int, b: int) -> void:
  tree_edges.append([a, b])
 
 func _start_node() -> int:
- return tree_nodes.size() - 6 + int(characters[active_slot].get("class", 0))
+ return int(characters[active_slot].get("class", 0))
 
 func _apply_passives() -> void:
  vitality_bonus = 0
@@ -238,19 +277,33 @@ func _show_character_screen() -> void:
  menu_open = true
  _clear_screen()
  var backdrop := ColorRect.new()
- backdrop.color = Color("#10141df2")
+ backdrop.color = Color("#080b10f5")
  screen_root.add_child(backdrop)
  backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
- _make_label(screen_root, "ASHENFALL  /  HALL OF THE FALLEN", Rect2(60, 35, 850, 55), 32)
- _make_label(screen_root, "YOUR ORIGIN DOES NOT DETERMINE YOUR DESTINY", Rect2(62, 88, 850, 35), 16)
+ var left := ColorRect.new()
+ left.color = Color("#15191ff0")
+ screen_root.add_child(left)
+ left.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
+ left.offset_right = 375.0
+ var trim := ColorRect.new()
+ trim.color = Color("#a47741")
+ trim.position = Vector2(372, 0)
+ trim.size = Vector2(3, 1400)
+ screen_root.add_child(trim)
+ _make_label(screen_root, "A S H E N F A L L", Rect2(34, 25, 560, 60), 35)
+ _make_label(screen_root, "THE HALL OF THE FALLEN", Rect2(38, 83, 500, 36), 18)
+ _make_label(screen_root, "CHOOSE YOUR EXILE", Rect2(40, 143, 340, 38), 21)
  for i in range(12):
   var slot := i
-  var row := i / 4
-  var col := i % 4
   var entry: Variant = characters[i]
-  var title: String = " + CREATE CHARACTER" if entry == null else str(entry.get("name", "Wanderer")) + "  /  " + CLASSES[clampi(int(entry.get("class", 0)), 0, 5)] + "  Lv." + str(entry.get("level", 1))
-  _make_button(screen_root, title, Rect2(60 + col * 270, 155 + row * 95, 255, 72), func() -> void: _select_slot(slot))
- _make_label(screen_root, "12 CHARACTER SLOTS  •  ALL CLASSES CAN USE ALL EQUIPMENT AND SKILLS", Rect2(60, 480, 1050, 40), 16)
+  var title: String = "  +  EMPTY SOUL" if entry == null else "  %s  •  Lv.%d" % [str(entry.get("name", "Wanderer")), int(entry.get("level", 1))]
+  var button := _make_button(screen_root, title, Rect2(32, 193 + i * 40, 326, 36), func() -> void: _select_slot(slot))
+  button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+  button.add_theme_color_override("font_hover_color", Color("#f4c47d"))
+ _make_label(screen_root, "THE EMBERS REMEMBER", Rect2(425, 155, 730, 64), 39)
+ _make_label(screen_root, "Beyond the veil, six paths lead into the same darkness.", Rect2(429, 224, 760, 38), 19)
+ _make_label(screen_root, "Choose a soul from the left to enter the world.\n\nEvery class may wield every weapon and master every skill.\n\nYour choices shape the exile, not the other way around.", Rect2(430, 295, 710, 230), 19)
+ _make_label(screen_root, "12 SOULS  /  ONE SHARED DESTINY", Rect2(430, 560, 700, 35), 17)
 
 func _select_slot(slot: int) -> void:
  active_slot = slot

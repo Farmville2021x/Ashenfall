@@ -5,18 +5,18 @@ var owner_game: Node3D
 func _draw() -> void:
  if owner_game == null or owner_game.active_slot < 0:
   return
- var center := size * 0.5 + owner_game.tree_offset
+ var center: Vector2 = size * 0.5 + owner_game.tree_offset
  var zoom: float = owner_game.tree_zoom
  for edge in owner_game.tree_edges:
   var a: Dictionary = owner_game.tree_nodes[int(edge[0])]
   var b: Dictionary = owner_game.tree_nodes[int(edge[1])]
-  var ap := center + Vector2(float(a["pos"][0]), float(a["pos"][1])) * zoom
-  var bp := center + Vector2(float(b["pos"][0]), float(b["pos"][1])) * zoom
+  var ap: Vector2 = center + Vector2(float(a["pos"][0]), float(a["pos"][1])) * zoom
+  var bp: Vector2 = center + Vector2(float(b["pos"][0]), float(b["pos"][1])) * zoom
   var lit: bool = owner_game.allocated.has(int(edge[0])) and owner_game.allocated.has(int(edge[1]))
   draw_line(ap, bp, Color("#bc8b4d") if lit else Color("#34404c"), 2.0)
  for node in owner_game.tree_nodes:
   var id := int(node["id"])
-  var pos := center + Vector2(float(node["pos"][0]), float(node["pos"][1])) * zoom
+  var pos: Vector2 = center + Vector2(float(node["pos"][0]), float(node["pos"][1])) * zoom
   if pos.x < -30 or pos.y < -30 or pos.x > size.x + 30 or pos.y > size.y + 30:
    continue
   var tier := str(node["tier"])
@@ -48,12 +48,12 @@ func _gui_input(event: InputEvent) -> void:
    owner_game.tree_last_mouse = event.position
    accept_event()
   elif event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
-   var center := size * 0.5 + owner_game.tree_offset
+   var center: Vector2 = size * 0.5 + owner_game.tree_offset
    var closest := -1
    var best := 18.0
    for node in owner_game.tree_nodes:
-    var pos := center + Vector2(float(node["pos"][0]), float(node["pos"][1])) * owner_game.tree_zoom
-    var distance := pos.distance_to(event.position)
+    var pos: Vector2 = center + Vector2(float(node["pos"][0]), float(node["pos"][1])) * owner_game.tree_zoom
+    var distance: float = pos.distance_to(event.position)
     if distance < best:
      best = distance
      closest = int(node["id"])

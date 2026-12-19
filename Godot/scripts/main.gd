@@ -114,6 +114,8 @@ func _setup_world() -> void:
         if Vector2(x, z).length() < 5.0:
             continue
         _box(self, Vector3(x, 0.35, z), Vector3(rng.randf_range(0.6, 1.8), 0.7, rng.randf_range(0.6, 1.8)), wall_mat)
+    # Starter settlement blockout: a safe, readable hub around the spawn point.
+    _build_starter_town()
     var light := DirectionalLight3D.new()
     light.rotation_degrees = Vector3(-55, -25, 0)
     light.light_energy = 1.2
@@ -127,6 +129,69 @@ func _setup_world() -> void:
     env.ambient_light_energy = 0.55
     environment.environment = env
     add_child(environment)
+
+func _town_building(center: Vector3, width: float, depth: float, height: float, roof_color: Color) -> void:
+    var plaster := _material(Color("#585149"))
+    var timber := _material(Color("#29211d"))
+    _box(self, center + Vector3(0,height*0.5,0), Vector3(width,height,depth), plaster)
+    _box(self, center + Vector3(0,height+0.18,0), Vector3(width+0.6,0.36,depth+0.6), _material(roof_color))
+    for side in [-1,1]:
+        _box(self, center + Vector3(float(side)*(width*0.5-0.15),height*0.5,depth*0.5+0.03),Vector3(0.23,height,0.25),timber)
+    _box(self,center+Vector3(0,0.95,depth*0.5+0.04),Vector3(0.85,1.9,0.12),timber)
+    _box(self,center+Vector3(width*0.25,1.7,depth*0.5+0.07),Vector3(0.58,0.58,0.12),_material(Color("#a88d5d"),true))
+
+func _town_sign(where: Vector3, words: String) -> void:
+    var label := Label3D.new()
+    label.text = words
+    label.font_size = 35
+    label.pixel_size = 0.009
+    label.modulate = Color("#e4c69c")
+    label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+    label.no_depth_test = true
+    label.position = where
+    add_child(label)
+
+func _build_starter_town() -> void:
+    var cobble := _material(Color("#514b43"))
+    var wood := _material(Color("#332923"))
+    var iron := _material(Color("#242529"))
+    # Main square and branching lanes are kept clear for click-to-move.
+    _box(self,Vector3(0,0.025,0),Vector3(17,0.05,16),cobble)
+    _box(self,Vector3(0,0.028,13),Vector3(4.5,0.05,12),cobble)
+    _box(self,Vector3(13,0.028,0),Vector3(12,0.05,3.7),cobble)
+    _town_building(Vector3(-13,0,-11),7,6,3.6,Color("#38302d"))
+    _town_sign(Vector3(-13,3.1,-7.65),"THE BLACK ANVIL  /  SMITH")
+    _town_building(Vector3(13,0,-11),7,6,3.8,Color("#40302b"))
+    _town_sign(Vector3(13,3.2,-7.65),"WAYFARER'S REST  /  INN")
+    _town_building(Vector3(-13,0,11),7,6,3.4,Color("#333b36"))
+    _town_sign(Vector3(-13,3.0,7.65),"THE RELIQUARY  /  STASH")
+    _town_building(Vector3(13,0,11),7,6,3.5,Color("#39323c"))
+    _town_sign(Vector3(13,3.0,7.65),"CANDLEKEEP  /  OCCULTIST")
+    # Central ruined shrine / waypoint, kept short so the character remains visible.
+    _box(self,Vector3(0,0.14,-3),Vector3(3.2,0.28,3.2),iron)
+    _box(self,Vector3(0,0.35,-3),Vector3(1.5,0.18,1.5),_material(Color("#6c655c")))
+    var ember := OmniLight3D.new()
+    ember.position = Vector3(0,1.7,-3)
+    ember.light_color = Color("#64a8ff")
+    ember.light_energy = 2.5
+    ember.omni_range = 7
+    add_child(ember)
+    _town_sign(Vector3(0,2.0,-3),"ASHENFALL  /  WAYPOINT")
+    # Gate and barricades suggest the dangerous wilderness beyond the settlement.
+    for x in [-5.5,5.5]:
+        _box(self,Vector3(x,1.5,19),Vector3(2,3,2),iron)
+        _box(self,Vector3(x,3.15,19),Vector3(2.5,0.4,2.5),wood)
+    _box(self,Vector3(0,3.6,19),Vector3(10,0.7,0.8),wood)
+    _town_sign(Vector3(0,4.5,19),"THE ASHEN GATE")
+    for x in [-8.0,8.0]:
+        for z in [-4.0,4.0]:
+            _box(self,Vector3(x,0.65,z),Vector3(0.22,1.3,0.22),wood)
+            var torch := OmniLight3D.new()
+            torch.position = Vector3(x,1.45,z)
+            torch.light_color = Color("#ff9b48")
+            torch.light_energy = 1.4
+            torch.omni_range = 4.5
+            add_child(torch)
 
 func _make_body(color: Color, radius: float) -> CharacterBody3D:
     var body := CharacterBody3D.new()
@@ -658,7 +723,7 @@ func _setup_player() -> void:
 func _setup_camera() -> void:
     camera = Camera3D.new()
     camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-    camera.size = 10.4
+    camera.size = 8.32
     camera.rotation_degrees = Vector3(-55, 0, 0)
     camera.current = true
     add_child(camera)
@@ -861,6 +926,8 @@ func _spawn_enemy() -> void:
     var pos := Vector3(rng.randf_range(-20, 20), 0, rng.randf_range(-20, 20))
     if pos.distance_to(player.position) < 8:
         pos = player.position + Vector3(rng.randf_range(8, 12), 0, rng.randf_range(8, 12))
+    if absf(pos.x) < 19.0 and absf(pos.z) < 19.0:
+        pos = Vector3(rng.randf_range(-21.0,-19.5),0,rng.randf_range(-21.0,21.0))
     enemy.position = pos.clamp(Vector3(-22, 0, -22), Vector3(22, 0, 22))
     enemy.set_meta("hp", 3)
     enemy.set_meta("hit_timer", 0.0)

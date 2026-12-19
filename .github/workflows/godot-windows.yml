@@ -1,0 +1,43 @@
+name: Godot Windows build
+
+on:
+  push:
+    paths:
+      - 'Godot/**'
+      - '.github/workflows/godot-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Godot 4.4.1 and export templates
+        run: |
+          wget -q https://github.com/godotengine/godot/releases/download/4.4.1-stable/Godot_v4.4.1-stable_linux.x86_64.zip
+          unzip -q Godot_v4.4.1-stable_linux.x86_64.zip
+          chmod +x Godot_v4.4.1-stable_linux.x86_64
+          wget -q https://github.com/godotengine/godot/releases/download/4.4.1-stable/Godot_v4.4.1-stable_export_templates.tpz
+          mkdir -p ~/.local/share/godot/export_templates/4.4.1.stable
+          unzip -q Godot_v4.4.1-stable_export_templates.tpz
+          mv templates/* ~/.local/share/godot/export_templates/4.4.1.stable/
+      - name: Import and validate project
+        run: |
+          cd Godot
+          ../Godot_v4.4.1-stable_linux.x86_64 --headless --path . --editor --import --quit
+      - name: Export Windows executable
+        run: |
+          mkdir -p dist
+          cd Godot
+          ../Godot_v4.4.1-stable_linux.x86_64 --headless --path . --export-release "Windows Desktop" ../dist/Ashenfall.exe
+      - name: Package Windows game
+        run: |
+          cd dist
+          zip -9 Ashenfall-Windows-x64.zip Ashenfall.exe Ashenfall.pck
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ashenfall-Windows-x64
+          path: dist/Ashenfall-Windows-x64.zip

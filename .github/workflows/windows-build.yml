@@ -2,7 +2,6 @@ name: Windows build
 
 on:
   push:
-    branches: [ main ]
     tags: [ 'v*' ]
   workflow_dispatch:
 
@@ -27,7 +26,6 @@ jobs:
           targetPlatform: StandaloneWindows64
           buildsPath: build
           buildName: Ashenfall
-          versioning: Semantic
 
       - name: Package Windows player
         if: startsWith(github.ref, 'refs/tags/v')
@@ -35,7 +33,7 @@ jobs:
         run: |
           $player = "build/StandaloneWindows64"
           if (!(Test-Path "$player/Ashenfall.exe")) {
-            throw "Ashenfall.exe was not produced. Add a configured scene to the Unity build profile."
+            throw "Ashenfall.exe was not produced. The Unity project still needs a configured scene/build profile."
           }
           Compress-Archive -Path "$player/*" -DestinationPath "Ashenfall-Windows-x64.zip" -Force
           $hash = (Get-FileHash "Ashenfall-Windows-x64.zip" -Algorithm SHA256).Hash.ToLower()

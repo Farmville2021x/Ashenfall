@@ -97,17 +97,15 @@ public sealed class LauncherForm : Form {
     "try { Wait-Process -Id $pidToWait -ErrorAction SilentlyContinue } catch {}\n"+
     "for ($i=0; $i -lt 30; $i++) { try { Move-Item -LiteralPath $source -Destination $target -Force -ErrorAction Stop; Start-Process -FilePath $target -WorkingDirectory (Split-Path $target); exit 0 } catch { Start-Sleep -Seconds 1 } }\n";
    await File.WriteAllTextAsync(script,scriptText);
-   Process.Start(new ProcessStartInfo("powershell.exe"){
-    Arguments="-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "+QuoteArg(script),
-    UseShellExecute=false,CreateNoWindow=true
-   });
+   var updater=new ProcessStartInfo("powershell.exe"){UseShellExecute=false,CreateNoWindow=true};
+   foreach(string arg in new[]{"-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",script})updater.ArgumentList.Add(arg);
+   Process.Start(updater);
    Close();
   }catch(Exception ex){
    status.Text="Launcher update unavailable; current launcher still works.";
    Debug.WriteLine("Launcher self-update: "+ex);
   }
  }
- static string QuoteArg(string value)=>"\\\""+value.Replace("\\\"","\\\\\\\"")+"\\\"";
  async Task Download(string url,string path){
   // Keep a partial download so a dropped connection does not restart from zero.
   string partial=path+".partial";

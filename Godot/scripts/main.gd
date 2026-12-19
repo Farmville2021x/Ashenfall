@@ -450,22 +450,40 @@ func _show_character_screen() -> void:
  screen_root.add_child(top)
  top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
  top.offset_bottom = 92
+ top.mouse_filter = Control.MOUSE_FILTER_IGNORE
  _make_label(screen_root, "A S H E N F A L L", Rect2(28, 10, 650, 48), 31)
  _make_label(screen_root, "THE HALL OF THE FALLEN", Rect2(30, 57, 500, 26), 14)
  var bottom := ColorRect.new()
  bottom.color = Color("#090b0de8")
  screen_root.add_child(bottom)
  bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
- bottom.offset_top = -142
- _make_label(screen_root, "SELECT A SOUL", Rect2(24, 0, 330, 28), 18).set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+ bottom.offset_top = -172
+ bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
+ var heading := _make_label(screen_root, "SELECT A SOUL", Rect2(24, 0, 330, 28), 18)
+ heading.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+ heading.offset_left = 24
+ heading.offset_top = -166
+ heading.offset_right = 354
+ heading.offset_bottom = -138
+ heading.mouse_filter = Control.MOUSE_FILTER_IGNORE
+ var viewport_width := get_viewport().get_visible_rect().size.x
+ var margin := 16.0
+ var gap := 8.0
+ var cell_width := maxf(70.0, (viewport_width - 2.0 * margin - 5.0 * gap) / 6.0)
  for i in range(12):
   var slot := i
   var entry: Variant = characters[i]
   var title: String = "+ NEW" if entry == null else "%s  Lv.%d" % [str(entry.get("name", "Wanderer")), int(entry.get("level", 1))]
-  var button := _make_button(screen_root, title, Rect2(16 + (i % 6) * 175, -106 + (i / 6) * 48, 164, 41), func() -> void: _select_slot(slot))
+  var button := _make_button(screen_root, title, Rect2(0, 0, cell_width, 48), func() -> void: _select_slot(slot))
   button.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
-  button.position = Vector2(16 + (i % 6) * 175, -106 + (i / 6) * 48)
+  var left := margin + float(i % 6) * (cell_width + gap)
+  var top_offset := -132.0 + float(i / 6) * 57.0
+  button.offset_left = left
+  button.offset_top = top_offset
+  button.offset_right = left + cell_width
+  button.offset_bottom = top_offset + 48.0
   button.alignment = HORIZONTAL_ALIGNMENT_CENTER
+  button.mouse_filter = Control.MOUSE_FILTER_STOP
 
 func _select_slot(slot: int) -> void:
  active_slot = slot

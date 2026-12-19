@@ -4,6 +4,13 @@ const ARENA_SIZE := 24.0
 var player: CharacterBody3D
 var camera: Camera3D
 var hud: Label
+var health_label: Label
+var potion_charges := [3, 3, 3, 3, 3]
+var skill_cooldowns := [0.0, 0.0, 0.0, 0.0, 0.0]
+var skill_buttons: Array[Button] = []
+var potion_buttons: Array[Button] = []
+var move_target := Vector3.ZERO
+var moving_to_target := false
 var gameplay_hud_layer: CanvasLayer
 var hp := 100
 var max_hp := 100
@@ -620,27 +627,72 @@ func _setup_camera() -> void:
     _update_camera(1.0)
 
 func _setup_ui() -> void:
-    var layer := CanvasLayer.new()
-    gameplay_hud_layer = layer
-    add_child(layer)
-    var panel := ColorRect.new()
-    panel.color = Color(0.03, 0.05, 0.07, 0.78)
-    panel.position = Vector2(14, 14)
-    panel.size = Vector2(350, 118)
-    layer.add_child(panel)
-    hud = Label.new()
-    hud.position = Vector2(28, 23)
-    hud.add_theme_font_size_override("font_size", 19)
-    layer.add_child(hud)
-    var help := Label.new()
-    help.text = "WASD move  |  Mouse aim  |  Hold left click attack  |  E collect  |  P passive tree"
-    help.position = Vector2(22, 146)
-    help.add_theme_font_size_override("font_size", 15)
-    layer.add_child(help)
+    gameplay_hud_layer = CanvasLayer.new()
+    add_child(gameplay_hud_layer)
+    var bar := HBoxContainer.new()
+    bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+    bar.position = Vector2(-310, -78)
+    bar.add_theme_constant_override("separation", 7)
+    gameplay_hud_layer.add_child(bar)
+    health_label = Label.new()
+    health_label.custom_minimum_size = Vector2(110, 52)
+    health_label.add_theme_font_size_override("font_size", 18)
+    bar.add_child(health_label)
+    var keys := ["RMB", "Q", "W", "E", "R"]
+    var names := ["Strike", "Cleave", "Rend", "Reap", "Sunder"]
+    for i in range(5):
+        var slot := i
+        var button := Button.new()
+        button.custom_minimum_size = Vector2(74, 54)
+        button.text = keys[i] + "\n" + names[i]
+        button.pressed.connect(func() -> void: _use_skill(slot))
+        bar.add_child(button)
+        skill_buttons.append(button)
+    var potion_bar := HBoxContainer.new()
+    potion_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+    potion_bar.position = Vector2(-152, -145)
+    potion_bar.add_theme_constant_override("separation", 6)
+    gameplay_hud_layer.add_child(potion_bar)
+    for i in range(5):
+        var slot := i
+        var button := Button.new()
+        button.custom_minimum_size = Vector2(55, 40)
+        button.pressed.connect(func() -> void: _use_potion(slot))
+        potion_bar.add_child(button)
+        potion_buttons.append(button)
     _update_hud()
 
 func _update_hud() -> void:
-    hud.text = "ASHENFALL  •  PROTOTYPE\nHP: %d/%d     XP: %d\nGold: %d     Enemies slain: %d" % [hp, max_hp, xp, gold, kills]
+    if is_instance_valid(health_label):
+        health_label.text = "HP\n%d / %d" % [hp, max_hp]
+    for i in range(potion_buttons.size()):
+        potion_buttons[i].text = "%d\n%d" % [i + 1, potion_charges[i]]
+        potion_buttons[i].disabled = potion_charges[i] <= 0
+    for i in range(skill_buttons.size()):
+        skill_buttons[i].disabled = skill_cooldowns[i] > 0.0
+
+func _use_potion(slot: int) -> void:
+    if menu_open or hp <= 0 or potion_charges[slot] <= 0 or hp >= max_hp:
+        return
+    potion_charges[slot] -= 1
+    hp = mini(max_hp, hp + 35)
+    _update_hud()
+
+func _use_skill(slot: int) -> void:
+    if menu_open or hp <= 0 or skill_cooldowns[slot] > 0.0 or attack_lock > 0.0:
+        return
+    _aim_at_mouse()
+    _attack()
+    skill_cooldowns[slot] = [0.38, 0.9, 1.3, 1.7, 2.2][slot]
+    _update_hud()
+
+func _mouse_ground() -> Vector3:
+    var origin := camera.project_ray_origin(get_viewport().get_mouse_position())
+    var ray := camera.project_ray_normal(get_viewport().get_mouse_position())
+    if absf(ray.y) < 0.0001:
+        return player.position
+    var distance := -origin.y / ray.y
+    return origin + ray * maxf(0.0, distance)
 
 func _spawn_enemy() -> void:
     if enemies.size() >= 15:
@@ -676,27 +728,35 @@ func _physics_process(delta: float) -> void:
         _show_passive_tree()
         return
     if hp <= 0:
-        if Input.is_key_pressed(KEY_R):
+        if Input.is_key_pressed(KEY_F):
             get_tree().reload_current_scene()
         return
-    var direction := Vector3.ZERO
-    if Input.is_key_pressed(KEY_W): direction.z -= 1
-    if Input.is_key_pressed(KEY_S): direction.z += 1
-    if Input.is_key_pressed(KEY_A): direction.x -= 1
-    if Input.is_key_pressed(KEY_D): direction.x += 1
-    direction = direction.normalized()
     attack_cooldown = maxf(0.0, attack_cooldown - delta)
     attack_lock = maxf(0.0, attack_lock - delta)
-    # PoE1-style stationary attacks: stop immediately and commit to the swing.
-    # Holding attack repeats on cooldown; movement resumes after the strike.
-    if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and attack_cooldown <= 0.0:
-        _aim_at_mouse()
-        _attack()
-    player.velocity = Vector3.ZERO if attack_lock > 0.0 else direction * (7.5 + move_bonus)
+    for i in range(5):
+        skill_cooldowns[i] = maxf(0.0, skill_cooldowns[i] - delta)
+    if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+        move_target = _mouse_ground()
+        moving_to_target = true
+    var offset := move_target - player.position
+    offset.y = 0.0
+    if moving_to_target and offset.length() < 0.24:
+        moving_to_target = false
+    player.velocity = offset.normalized() * (7.5 + move_bonus) if moving_to_target and attack_lock <= 0.0 else Vector3.ZERO
     player.move_and_slide()
     player.position.x = clampf(player.position.x, -22, 22)
     player.position.z = clampf(player.position.z, -22, 22)
-    _aim_at_mouse()
+    if player.velocity.length() > 0.1:
+        player.rotation.y = atan2(-player.velocity.x, -player.velocity.z)
+    if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+        _use_skill(0)
+    for i in range(4):
+        if Input.is_key_pressed([KEY_Q, KEY_W, KEY_E, KEY_R][i]):
+            _use_skill(i + 1)
+    for i in range(5):
+        if Input.is_key_pressed([KEY_1, KEY_2, KEY_3, KEY_4, KEY_5][i]):
+            _use_potion(i)
+    _update_hud()
     _update_camera(delta)
     spawn_cooldown -= delta
     if spawn_cooldown <= 0:
@@ -716,9 +776,9 @@ func _physics_process(delta: float) -> void:
             timer = 1.1
             _update_hud()
             if hp == 0:
-                hud.text += "\nFALLEN — Press R to restart"
+                health_label.text = "FALLEN - Press F to restart"
         enemy.set_meta("hit_timer", timer)
-    if Input.is_key_pressed(KEY_E):
+    if true:
         for pickup in pickups.duplicate():
             if is_instance_valid(pickup) and player.position.distance_to(pickup.position) < 2.2:
                 pickups.erase(pickup)
@@ -727,15 +787,7 @@ func _physics_process(delta: float) -> void:
                 _update_hud()
 
 func _aim_at_mouse() -> void:
-    var mouse := get_viewport().get_mouse_position()
-    var origin := camera.project_ray_origin(mouse)
-    var ray := camera.project_ray_normal(mouse)
-    if absf(ray.y) < 0.0001:
-        return
-    var distance := -origin.y / ray.y
-    if distance < 0:
-        return
-    var target := origin + ray * distance
+    var target := _mouse_ground()
     var diff := target - player.position
     diff.y = 0
     if diff.length() > 0.2:

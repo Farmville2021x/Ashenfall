@@ -38,7 +38,8 @@ public sealed class LauncherForm : Form {
     await Download(zip.GetProperty("browser_download_url").GetString()!,zipPath);
     string sumsText=await Http.GetStringAsync(sums.GetProperty("browser_download_url").GetString()!);
     string expected=FindHash(sumsText,"Ashenfall-Windows-x64.zip");
-    string actual=Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(zipPath)));
+    await using var checksumStream=File.OpenRead(zipPath);
+    string actual=Convert.ToHexString(await SHA256.HashDataAsync(checksumStream));
     if(!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(expected),Convert.FromHexString(actual)))throw new InvalidOperationException("SHA-256 verification failed.");
     status.Text="Installing update...";
     if(Directory.Exists(stage))Directory.Delete(stage,true);Directory.CreateDirectory(stage);
@@ -55,10 +56,46 @@ public sealed class LauncherForm : Form {
   finally{action.Enabled=true;action.Text="Check / Play";}
  }
  async Task Download(string url,string path){
-  using var response=await Http.GetAsync(url,HttpCompletionOption.ResponseHeadersRead);response.EnsureSuccessStatusCode();
-  long? total=response.Content.Headers.ContentLength;await using var input=await response.Content.ReadAsStreamAsync();await using var output=File.Create(path);
-  byte[] buffer=new byte[81920];long done=0;int n;
-  while((n=await input.ReadAsync(buffer))>0){await output.WriteAsync(buffer.AsMemory(0,n));done+=n;if(total>0)progress.Value=Math.Clamp((int)(done*100/total.Value),0,100);status.Text=total>0?$"Downloading {done/1048576d:0.0}/{total.Value/1048576d:0.0} MB":$"Downloading {done/1048576d:0.0} MB";}
+  // Keep a partial download so a dropped connection does not restart from zero.
+  string partial=path+".partial";
+  long existing=File.Exists(partial)?new FileInfo(partial).Length:0;
+  using var request=new HttpRequestMessage(HttpMethod.Get,url);
+  if(existing>0)request.Headers.Range=new RangeHeaderValue(existing,null);
+  using var response=await Http.SendAsync(request,HttpCompletionOption.ResponseHeadersRead);
+  if(response.StatusCode==System.Net.HttpStatusCode.RequestedRangeNotSatisfiable){
+   File.Delete(partial);
+   await Download(url,path);
+   return;
+  }
+  response.EnsureSuccessStatusCode();
+  bool resumed=existing>0&&response.StatusCode==System.Net.HttpStatusCode.PartialContent;
+  if(!resumed)existing=0;
+  long? total=response.Content.Headers.ContentLength is long length?length+existing:null;
+  await using var input=await response.Content.ReadAsStreamAsync();
+  await using var output=new FileStream(partial,resumed?FileMode.Append:FileMode.Create,FileAccess.Write,FileShare.None,1024*1024,true);
+  byte[] buffer=new byte[1024*1024];
+  long done=existing;
+  var clock=Stopwatch.StartNew();
+  long lastBytes=done;
+  long lastTick=0;
+  int n;
+  while((n=await input.ReadAsync(buffer))>0){
+   await output.WriteAsync(buffer.AsMemory(0,n));
+   done+=n;
+   if(clock.ElapsedMilliseconds-lastTick>=250){
+    double seconds=Math.Max((clock.ElapsedMilliseconds-lastTick)/1000d,0.001);
+    double mbps=(done-lastBytes)/1048576d/seconds;
+    if(total>0)progress.Value=Math.Clamp((int)(done*100/total.Value),0,100);
+    status.Text=total>0?$"Downloading {done/1048576d:0.0}/{total.Value/1048576d:0.0} MB  ({mbps:0.0} MB/s)":$"Downloading {done/1048576d:0.0} MB  ({mbps:0.0} MB/s)";
+    lastTick=clock.ElapsedMilliseconds;
+    lastBytes=done;
+   }
+  }
+  await output.FlushAsync();
+  output.Close();
+  if(total>0&&done!=total.Value)throw new IOException("Download was interrupted. Click Check / Play to resume.");
+  File.Move(partial,path,true);
+  progress.Value=100;
  }
  static string FindHash(string text,string filename){foreach(string line in text.Split('\n',StringSplitOptions.RemoveEmptyEntries)){var p=line.Trim().Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);if(p.Length>=2&&p[^1].TrimStart('*')==filename)return p[0];}throw new InvalidOperationException("Checksum entry is missing.");}
 }

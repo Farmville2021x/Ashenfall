@@ -215,7 +215,7 @@ public sealed class LauncherForm : Form {
    using var response=await Http.GetAsync(ReleasesApi);
    response.EnsureSuccessStatusCode();
    using var doc=JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-   var release=doc.RootElement.EnumerateArray().FirstOrDefault(x=>x.GetProperty("tag_name").GetString()?.StartsWith("launcher-")==true);
+   var release=doc.RootElement.EnumerateArray().Where(x=>x.GetProperty("tag_name").GetString()?.StartsWith("launcher-")==true).OrderByDescending(x=>{var tag=x.GetProperty("tag_name").GetString()??"";return int.TryParse(tag.Split('-').ElementAtOrDefault(1),out var number)?number:-1;}).FirstOrDefault();
    if(release.ValueKind==JsonValueKind.Undefined)return;
    var assets=release.GetProperty("assets").EnumerateArray().ToList();
    var exe=assets.FirstOrDefault(x=>x.GetProperty("name").GetString()=="AshenfallLauncher.exe");
@@ -255,6 +255,7 @@ public sealed class LauncherForm : Form {
   }catch(Exception ex){
    status.Text="Launcher update unavailable; current launcher still works.";
    Debug.WriteLine("Launcher self-update: "+ex);
+   MessageBox.Show(this,"Automatic launcher update failed: "+ex.Message+"\nDownload the latest AshenfallLauncher.exe from GitHub Releases.", "Launcher Update",MessageBoxButtons.OK,MessageBoxIcon.Warning);
   }
  }
  async Task Download(string url,string path){

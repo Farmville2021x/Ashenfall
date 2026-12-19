@@ -149,31 +149,7 @@ func _save_characters() -> void:
  if file != null:
   file.store_string(JSON.stringify(characters))
 
-const HUB_RADIUS := 400.0
-const RADIAL_STEP := 40.0
-
-# Measure branch offsets along the arc so outer clusters stay compact.
-func _web_point(sector: int, depth: float, offset_arc: float = 0.0) -> Vector2:
- var radius := HUB_RADIUS + depth * RADIAL_STEP
- var angle := TAU * float(sector) / 6.0 - PI * 0.5
- angle += 0.055 * sin(depth * 0.21 + sector * 1.7)
- return Vector2.from_angle(angle + offset_arc / radius) * radius
-
-func _branch_point(sector: int, cluster: int, index: int, count: int) -> Vector2:
- # Alternate sides and curl away from bridges at depths 12, 26 and 39.
- var side := 1.0 if cluster % 2 == 0 else -1.0
- var bend := 1.0 if cluster in [3, 6] else -1.0
- var stem := maxi(3, count - 11)
- var along := 34.0 * mini(index, stem)
- var radial := (27.0 if cluster == 2 else 0.0) * mini(index, stem)
- if index > stem:
-  var sweep := 4.5 + 0.12 * ((cluster + sector) % 6)
-  var angle := sweep * float(index - stem) / float(count - stem)
-  var radius := 34.0 * (count - stem) / sweep
-  var curl := radius * (1.0 - 0.025 * angle)
-  along += curl * sin(angle)
-  radial += radius - curl * cos(angle)
- return _web_point(sector, 4.0 * (cluster + 1) + bend * radial / RADIAL_STEP, side * along)
+const WebLayout := preload("res://scripts/passive_layout.gd")
 
 func _generate_tree() -> void:
  # Six asymmetric territories: curved highways, spiraling clusters and offshoots.
@@ -185,18 +161,16 @@ func _generate_tree() -> void:
  for sector in range(6):
   var hub := tree_nodes.size()
   hubs.append(hub)
-  var hp := _web_point(sector, 0.0)
-  tree_nodes.append({"id": hub, "pos": [hp.x, hp.y], "kind": "start", "tier": "start", "links": []})
+  tree_nodes.append({"id": hub, "pos": WebLayout.POSITIONS[hub], "kind": "start", "tier": "start", "links": []})
  # Winding spokes: the main paths curve rather than following straight radii.
  var spokes: Array = []
  for sector in range(6):
   var path: Array = []
   var previous: int = int(hubs[sector])
   for step in range(1, 41):
-   var pos := _web_point(sector, step)
    var id := tree_nodes.size()
    var tier := "notable" if step % 11 == 0 else "small"
-   tree_nodes.append({"id": id, "pos": [pos.x, pos.y], "kind": kinds[(step + sector) % 6], "tier": tier, "links": []})
+   tree_nodes.append({"id": id, "pos": WebLayout.POSITIONS[id], "kind": kinds[(step + sector) % 6], "tier": tier, "links": []})
    _link_tree(previous, id)
    path.append(id)
    previous = id
@@ -208,20 +182,17 @@ func _generate_tree() -> void:
    var anchor: int = int(path[3 + cluster * 4])
    var previous := anchor
    var length := 7 + (cluster * 3 + sector) % 8
-   var count := length + (4 if cluster % 3 == 1 else 0)
    for step in range(length):
-    var pos := _branch_point(sector, cluster, step + 1, count)
     var id := tree_nodes.size()
     var tier := "keystone" if step == length - 1 and cluster % 3 == 0 else ("notable" if step == length - 2 else "small")
-    tree_nodes.append({"id": id, "pos": [pos.x, pos.y], "kind": kinds[(cluster + step + sector) % 6], "tier": tier, "links": []})
+    tree_nodes.append({"id": id, "pos": WebLayout.POSITIONS[id], "kind": kinds[(cluster + step + sector) % 6], "tier": tier, "links": []})
     _link_tree(previous, id)
     previous = id
    if cluster % 3 == 1:
     var fork := previous
     for step in range(4):
-     var pos := _branch_point(sector, cluster, length + step + 1, count)
      var id := tree_nodes.size()
-     tree_nodes.append({"id": id, "pos": [pos.x, pos.y], "kind": kinds[(sector + cluster + 2) % 6], "tier": "notable" if step == 3 else "small", "links": []})
+     tree_nodes.append({"id": id, "pos": WebLayout.POSITIONS[id], "kind": kinds[(sector + cluster + 2) % 6], "tier": "notable" if step == 3 else "small", "links": []})
      _link_tree(fork if step == 0 else id - 1, id)
  # Sparse bridges connect territories without forcing concentric rings.
  for sector in range(6):
@@ -232,13 +203,12 @@ func _generate_tree() -> void:
    var right: int = int(next[depth])
    var previous := left
    for step in range(1, 7):
-    var t := float(step) / 7.0
-    var pos := _web_point(sector, depth + 1).slerp(_web_point((sector + 1) % 6, depth + 1), t)
     var id := tree_nodes.size()
-    tree_nodes.append({"id": id, "pos": [pos.x, pos.y], "kind": kinds[(sector + depth + step) % 6], "tier": "notable" if step == 4 else "small", "links": []})
+    tree_nodes.append({"id": id, "pos": WebLayout.POSITIONS[id], "kind": kinds[(sector + depth + step) % 6], "tier": "notable" if step == 4 else "small", "links": []})
     _link_tree(previous, id)
     previous = id
    _link_tree(previous, right)
+ assert(tree_nodes.size() == WebLayout.POSITIONS.size())
 
 func _link_tree(a: int, b: int) -> void:
  if a < 0 or b < 0 or a == b:
@@ -605,7 +575,8 @@ func _show_passive_tree() -> void:
  tree_view.offset_top = 110.0
  tree_view.set("owner_game", self)
  tree_zoom = 0.65
- tree_offset = -_web_point(_start_node(), 0.0) * tree_zoom
+ var start: Array = WebLayout.POSITIONS[_start_node()]
+ tree_offset = -Vector2(start[0], start[1]) * tree_zoom
  tree_view.queue_redraw()
 
 func _close_passive_tree() -> void:

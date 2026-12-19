@@ -47,7 +47,8 @@ func _process(delta: float) -> void:
  if combat:
   speed = clampf((get_parent() as CharacterBody3D).velocity.length() / 7.5, 0, 1)
  gait = move_toward(gait, speed, 7.0 * delta)
- stride += delta * 12.0 * gait
+ # Faster foot cadence matches the player's 7.5 units/sec run speed.
+ stride += delta * (19.0 + 2.0 * maxf(0.0, speed - 1.0)) * gait
  swing = maxf(0.0, swing - delta)
  var breath := sin(elapsed * 1.65)
  var t := 1.0 - swing / 0.38

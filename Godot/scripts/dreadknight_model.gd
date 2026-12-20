@@ -21,6 +21,8 @@ var footfall := 0.0
 var turn_lean := 0.0
 var previous_facing := 0.0
 var previous_speed := 0.0
+var body_pitch := 0.0
+var shoulder_sway := 0.0
 
 func _ready() -> void:
  name = "Dreadknight"
@@ -157,8 +159,10 @@ func _process(delta: float) -> void:
  var yaw_rate := angle_difference(previous_facing,yaw)/maxf(delta,0.001)
  previous_facing = yaw
  turn_lean = lerpf(turn_lean,clampf(yaw_rate*0.055,-0.17,0.17),1.0-exp(-9.0*delta))
- var braking := clampf((previous_speed-speed)*2.8,-0.24,0.24)
- previous_speed = speed
+ var braking := clampf((previous_speed-speed)*0.75,-0.12,0.12)
+ previous_speed = lerpf(previous_speed,speed,1.0-exp(-7.0*delta))
+ body_pitch = lerpf(body_pitch,braking + 0.055*gait,1.0-exp(-7.0*delta))
+ shoulder_sway = lerpf(shoulder_sway,sin(stride)*gait,1.0-exp(-11.0*delta))
  footfall = lerpf(footfall,absf(sin(stride))*gait,1.0-exp(-13.0*delta))
  position.y = lerpf(position.y,0.018*footfall,1.0-exp(-12.0*delta))
  var breath := sin(elapsed * 1.65)
@@ -171,8 +175,10 @@ func _process(delta: float) -> void:
  var through := cut-recover
  var reach := smoothstep(0.25, CONTACT, t)-smoothstep(CONTACT, 0.82, t)
  var twist := -0.52*wind + 0.67*through
- _pose("Chest", 0.014*breath + 0.035*gait + braking + 0.16*reach, -0.07 + 0.055*gait*sin(stride) + twist, turn_lean)
- _pose("Head", 0.045 + 0.021*breath, 0.08 + 0.06*sin(elapsed*0.69) - 0.74*twist)
+ # Hips drive the stride; shoulders counter-rotate instead of riding as a rigid block.
+ _pose("Pelvis", 0.045*gait*cos(stride*2.0) - 0.35*body_pitch, -0.13*shoulder_sway, -0.035*gait*sin(stride) + 0.35*turn_lean)
+ _pose("Chest", 0.014*breath + body_pitch + 0.065*gait*cos(stride*2.0) + 0.16*reach, -0.07 + 0.22*shoulder_sway + twist, 0.075*shoulder_sway + turn_lean)
+ _pose("Head", 0.045 + 0.021*breath - 0.45*body_pitch - 0.035*gait*cos(stride*2.0), 0.08 + 0.06*sin(elapsed*0.69) - 0.74*twist - 0.11*shoulder_sway, -0.055*shoulder_sway - 0.55*turn_lean)
  for k in ["R", "L"]:
   var side := 1.0 if k == "L" else -1.0
   var cycle := stride + (PI if k == "L" else 0.0)
@@ -185,8 +191,8 @@ func _process(delta: float) -> void:
   _pose("Foot"+k, -0.32*step - 0.38*bend - 0.07*gait)
   var lift := 0.97*wind + 0.56*through + 0.44*reach if k=="R" else 0.29*wind - 0.21*through
   var sweep := -0.28*wind + 0.72*through + 0.32*reach if k=="R" else 0.0
-  _pose("Arm"+k, -0.22*step-lift, sweep, side*(0.035+0.014*breath+0.18*wind))
-  _pose("Elbow"+k, -0.1*gait - (0.26+0.50*wind-0.21*reach if combat and k=="R" else 0.0))
+  _pose("Arm"+k, -0.34*step-lift + 0.06*gait*cos(stride*2.0), sweep + side*0.07*gait, side*(0.075+0.025*breath+0.18*wind) - 0.045*shoulder_sway)
+  _pose("Elbow"+k, -0.16*gait - 0.07*maxf(0.0,step) - (0.26+0.50*wind-0.21*reach if combat and k=="R" else 0.0))
  if combat:
   var guard := Quaternion.from_euler(Vector3(-1.03, -0.34, -0.16))
   var direction := Quaternion.from_euler(Vector3(-2.18+0.97*cut+0.31*reach+0.95*recover, -1.07+2.58*cut+0.13*reach, -0.12))

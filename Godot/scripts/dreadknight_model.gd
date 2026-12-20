@@ -139,7 +139,7 @@ func _drape(delta: float, speed: float, twist: float) -> void:
  for joint in ["KneeR", "KneeL", "FootR", "FootL"]:
   rear = maxf(rear, -rig.get_bone_global_pose(joints[joint]).origin.z)
  var needed := rear + 0.06*flutter + 0.14*absf(sway) - 0.07 - 0.5*trail
- clearance = maxf(needed, move_toward(clearance, 0.0, 2.8*delta))
+ clearance = maxf(needed, move_toward(clearance, 0.0, lerpf(2.8,0.58,gait)*delta))
  shroud.set_blend_shape_value(0, trail)
  shroud.set_blend_shape_value(1, sway)
  shroud.set_blend_shape_value(2, flutter*cos(wave))
@@ -147,20 +147,21 @@ func _drape(delta: float, speed: float, twist: float) -> void:
  shroud.set_blend_shape_value(4, clearance)
 
 # One full right-to-right stride in unscaled rig units.
-const STRIDE_LENGTH := 4.6
-# Ankle keys: phase, forward offset, lift, toe pitch. The first quarter
-# rolls from heel to toe. Then the heel folds up and the knee leads.
+const STRIDE_LENGTH := 5.5
+const STANCE := 0.20
+# Phase, forward offset, heel lift and pitch. The heel folds behind the
+# thigh before the shin swings through beneath a still-flexed knee.
 const BOOT := [
- Vector4(0.0, 0.49, 0.018, -0.15),
- Vector4(0.055, 0.237, 0.0, 0.0),
- Vector4(0.16, -0.246, 0.0, 0.0),
- Vector4(0.25, -0.66, 0.111, 0.49),
- Vector4(0.34, -0.83, 0.34, 0.91),
- Vector4(0.46, -0.58, 0.48, 1.03),
- Vector4(0.61, 0.02, 0.35, 0.57),
- Vector4(0.76, 0.52, 0.19, 0.04),
- Vector4(0.89, 0.74, 0.095, -0.24),
- Vector4(1.0, 0.49, 0.018, -0.15)
+ Vector4(0.0, 0.405, 0.009, -0.075),
+ Vector4(0.045, 0.1575, 0.0, 0.0),
+ Vector4(0.125, -0.2825, 0.0, 0.0),
+ Vector4(STANCE, -0.695, 0.131, 0.57),
+ Vector4(0.315, -0.837, 0.44, 0.98),
+ Vector4(0.435, -0.69, 0.525, 1.08),
+ Vector4(0.59, -0.26, 0.36, 0.71),
+ Vector4(0.74, 0.265, 0.215, 0.29),
+ Vector4(0.90, 0.62, 0.097, -0.09),
+ Vector4(1.0, 0.405, 0.009, -0.075)
 ]
 
 func _boot_path(phase: float) -> Vector3:
@@ -171,8 +172,8 @@ func _boot_path(phase: float) -> Vector3:
    var u := (phase-a.x)/(b.x-a.x)
    var v := smoothstep(0.0, 1.0, u)
    var z := lerpf(a.y, b.y, v)
-   if phase <= 0.25:
-    z = 0.49 - phase*STRIDE_LENGTH
+   if phase <= STANCE:
+    z = BOOT[0].y - phase*STRIDE_LENGTH
    else:
     # Hermite tangents match ground speed across contact and toe-off.
     var before: Vector4 = BOOT[i-2]
@@ -180,7 +181,20 @@ func _boot_path(phase: float) -> Vector3:
     var out_rate := -STRIDE_LENGTH if i == 4 else (b.y-before.y)/(b.x-before.x)
     var in_rate := -STRIDE_LENGTH if i == BOOT.size()-1 else (after.y-a.y)/(after.x-a.x)
     z += u*(1.0-u)*(b.x-a.x)*((1.0-u)*out_rate-u*in_rate)
-   return Vector3(z, lerpf(a.z,b.z,v), lerpf(a.w,b.w,v))
+   # Shared slopes avoid a tiny stop at every swing key.
+   var prev: Vector4 = BOOT[i-2] if i>1 else BOOT[-2]-Vector4(1,0,0,0)
+   var next: Vector4 = BOOT[i+1] if i+1<BOOT.size() else BOOT[1]+Vector4(1,0,0,0)
+   var from_slope := (b-prev)/(b.x-prev.x)
+   var to_slope := (next-a)/(next.x-a.x)
+   if i == 1:
+    to_slope = Vector4.ZERO
+   elif i == 3:
+    from_slope = Vector4.ZERO
+   var pose := a.lerp(b,v) + ((1.0-u)*from_slope-u*to_slope)*(u*(1.0-u)*(b.x-a.x))
+   if i == 2:
+    return Vector3(z,0,0)
+   var sole := maxf(0.27*sin(pose.w),-0.125*sin(pose.w)) - 0.19*(1.0-cos(pose.w))
+   return Vector3(z,maxf(sole,pose.z),pose.w)
  return Vector3.ZERO
 
 # Solve each chain in skeleton space so rotating the hips doesn't drag a boot.
@@ -258,11 +272,14 @@ func _physics_process(delta: float) -> void:
   var pump := cos(cycle+0.12)*gait
   var lift := 0.97*wind + 0.56*through + 0.44*reach if k=="R" else 0.29*wind - 0.21*through
   var sweep := -0.28*wind + 0.72*through + 0.32*reach if k=="R" else 0.0
-  _pose("Arm"+k, (0.16 if k=="R" else 0.43)*pump-lift-0.55*body_pitch, sweep + side*0.04*gait, side*(0.075+0.025*breath+0.18*wind) - 0.035*weight)
-  _pose("Elbow"+k, -(0.18 if k=="R" else 0.48)*gait + 0.12*pump - (0.26+0.50*wind-0.21*reach if combat and k=="R" else 0.0))
+  _pose("Arm"+k, (0.095 if k=="R" else 0.49)*pump-lift+(0.04 if k=="R" else 0.08)*gait, sweep + side*0.04*gait, side*(0.075+0.025*breath+0.18*wind) - 0.035*weight)
+  _pose("Elbow"+k, -(0.47 if k=="R" else 0.88)*gait + (0.045 if k=="R" else 0.18)*pump - (0.26+0.50*wind-0.21*reach if combat and k=="R" else 0.0))
  if combat:
   var guard := Quaternion.from_euler(Vector3(-1.03, -0.34, -0.16))
   var direction := Quaternion.from_euler(Vector3(-2.18+0.97*cut+0.31*reach+0.95*recover, -1.07+2.58*cut+0.13*reach, -0.12))
   var hand := rig.get_bone_global_pose(joints.HandR).basis.get_rotation_quaternion()
+  # Carry the blade outside the knee and let the wrist absorb the arm swing.
+  var carry := Quaternion.from_euler(Vector3(-0.98+0.055*cos(stride-0.2),-0.49+0.07*sin(stride),-0.13))
+  guard = guard.slerp(hand.inverse()*carry,gait)
   rig.set_bone_pose_rotation(joints.Blade, guard.slerp(hand.inverse()*direction, wind+through))
  _drape(delta, speed, twist)

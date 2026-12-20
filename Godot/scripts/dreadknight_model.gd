@@ -21,15 +21,24 @@ var turn_lean := 0.0
 var previous_facing := 0.0
 var previous_speed := 0.0
 var body_pitch := 0.0
+var visual: Node3D
+var turn_offset := 0.0
+var carry_lag := 0.0
+const Armor := preload("res://scripts/frost_plate.gd")
 
 
 func _ready() -> void:
  name = "Dreadknight"
  var model := MODEL.instantiate()
  add_child(model)
+ visual = model
  rig = model.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
  for i in range(rig.get_bone_count()):
   joints[rig.get_bone_name(i)] = i
+ var bindings := {"Cuirass":"Chest","MantleR":"ArmR","MantleL":"ArmL","Greatsword":"Blade"}
+ for slot in bindings:
+  var bone: String = bindings[slot]
+  Armor.new().mount(rig,slot,bone)
  shroud = rig.find_child("Shroud", true, false) as MeshInstance3D
  if shroud:
   if cloth == null:
@@ -119,7 +128,7 @@ func _build_cloth() -> ArrayMesh:
 func _drape(delta: float, speed: float, twist: float) -> void:
  if not shroud or not shroud.visible:
   return
- var yaw := global_rotation.y
+ var yaw := visual.global_rotation.y
  var turn := angle_difference(last_yaw, yaw)
  last_yaw = yaw
  inertia.x += clampf(turn*5.0, -7.0, 7.0)
@@ -232,7 +241,16 @@ func _physics_process(delta: float) -> void:
    stride += TAU*meters/(STRIDE_LENGTH*global_basis.z.length())
  gait = move_toward(gait, smoothstep(0.0,0.75,speed),delta*(12.0 if speed > 0 else 8.0))
  var yaw := global_rotation.y
- var yaw_rate := angle_difference(previous_facing,yaw)/maxf(delta,0.001)
+ # Only the rendered rig trails a change of direction. Aim and hit tests
+ # remain on the player, and the two are aligned before contact.
+ var turn := angle_difference(previous_facing,yaw)
+ if combat:
+  turn_offset = wrapf(turn_offset-turn,-PI,PI)*exp(-19.0*delta)
+  if attack_phase < 1.0:
+   turn_offset *= 1.0-smoothstep(0.0,0.28,attack_phase)
+  visual.rotation.y = turn_offset
+ var yaw_rate := -turn_offset*19.0
+ carry_lag = lerpf(carry_lag,clampf(turn_offset,-0.42,0.42),1.0-exp(-12.0*delta))
  previous_facing = yaw
  turn_lean = lerpf(turn_lean,clampf(yaw_rate*0.055,-0.17,0.17),1.0-exp(-9.0*delta))
  var drive := clampf(speed-previous_speed,-0.6,0.6)
@@ -250,20 +268,22 @@ func _physics_process(delta: float) -> void:
  var twist := -0.52*wind + 0.67*through
  var weight := cos(stride-0.78)*gait
  var hips := 0.092*cos(stride+0.47)*gait
- var shoulders := -0.213*cos(stride+0.08)*gait
+ var shoulders := -0.213*cos(stride+0.08)*gait - 0.20*carry_lag + 0.022*breath
  # The rib cage yields on loading. The neck follows a little later.
  var load_step := sin(2.0*stride-0.48)*gait
  var follow := sin(2.0*stride-1.15)*gait
- var glance := -0.093*cos(stride-0.39)*gait
+ var glance := -0.093*cos(stride-0.39)*gait - 0.32*clampf(turn_offset,-0.85,0.85)
  var roll := cos(stride-0.52)*gait
  var bank := -turn_lean*gait
  var center := rig.get_bone_rest(joints.Pelvis).origin
- center.x -= 0.038*weight
+ center.x -= 0.038*weight+0.055*wind-0.043*through
+ center.z += 0.082*reach-0.038*wind
+ center.y -= 0.055*wind+0.025*through
  center.y -= (0.123+0.007*sin(2.0*stride))*gait
  rig.set_bone_pose_position(joints.Pelvis,center)
- _pose("Pelvis",0.27*body_pitch,hips,0.025*weight)
+ _pose("Pelvis",0.27*body_pitch,hips+0.21*twist,0.025*weight)
  _pose("Spine",0.43*body_pitch+0.012*load_step,0.45*(shoulders-hips)+0.04*sin(stride)*gait,0.55*bank-0.023*weight)
- _pose("Chest",0.014*breath+0.30*body_pitch+0.028*load_step+0.16*reach,-0.07+0.55*(shoulders-hips)+twist,0.45*bank+0.077*roll)
+ _pose("Chest",0.014*breath+0.30*body_pitch+0.028*load_step+0.16*reach,-0.07+0.55*(shoulders-hips)+0.79*twist,0.45*bank+0.077*roll)
  _pose("Head",0.045+0.012*breath-0.71*body_pitch-0.04*load_step+0.031*follow,0.08+0.02*sin(elapsed*0.69)-0.74*twist-shoulders+glance,-0.04*roll-0.75*bank)
  for k in ["R", "L"]:
   var side := 1.0 if k == "L" else -1.0
@@ -279,12 +299,12 @@ func _physics_process(delta: float) -> void:
 # above the pommel, with both elbows free to flex as the shoulders move.
 const HALF_GRIP := 0.076
 func _greatsword(wind: float, through: float, cut: float, reach: float, breath: float) -> void:
- var sway := cos(stride-0.37)*gait
+ var sway := cos(stride-0.37)*gait+0.62*carry_lag+0.13*breath
  var settle := sin(stride*2.0-0.95)*gait
- var rest := Vector3(-0.04+0.085*sway,1.49-0.105*gait+0.028*settle+0.014*breath,0.49+0.17*gait+0.032*sway)
+ var rest := Vector3(-0.04+0.085*sway,1.49-0.105*gait+0.037*settle+0.014*breath,0.49+0.17*gait+0.032*sway)
  var center := rest.lerp(Vector3(-0.31,1.90,0.53),wind)
  center += through*(Vector3(0.32,1.43,0.46)-rest)+Vector3(0,0,0.29)*reach
- var guard := Quaternion.from_euler(Vector3(-2.11+0.075*gait+0.06*settle,-0.86+0.16*sway,-0.1))
+ var guard := Quaternion.from_euler(Vector3(-2.11+0.075*gait+0.06*settle,-0.86+0.16*sway+0.27*carry_lag,-0.1))
  var slash := Quaternion.from_euler(Vector3(-2.37+1.30*cut+0.23*reach,-1.12+2.62*cut,-0.12))
  var blade := guard.slerp(slash,wind+through)
  var offset := blade*Vector3.DOWN*HALF_GRIP

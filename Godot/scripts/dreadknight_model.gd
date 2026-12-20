@@ -223,7 +223,7 @@ func _physics_process(delta: float) -> void:
  turn_lean = lerpf(turn_lean,clampf(yaw_rate*0.055,-0.17,0.17),1.0-exp(-9.0*delta))
  var drive := clampf(speed-previous_speed,-0.6,0.6)
  previous_speed = lerpf(previous_speed,speed,1.0-exp(-10.0*delta))
- body_pitch = lerpf(body_pitch,0.14*gait+0.085*drive,1.0-exp(-14.0*delta))
+ body_pitch = lerpf(body_pitch,(0.26+0.055*speed)*gait+0.09*drive*gait,1.0-exp(-14.0*delta))
  var breath := sin(elapsed * 1.65)
  # Load the right shoulder, cut diagonally through center, then recover.
  var t := attack_phase
@@ -236,16 +236,21 @@ func _physics_process(delta: float) -> void:
  var twist := -0.52*wind + 0.67*through
  var weight := cos(stride-0.78)*gait
  var hips := 0.092*cos(stride+0.47)*gait
- var shoulders := -0.124*cos(stride+0.19)*gait
+ var shoulders := -0.17*cos(stride+0.12)*gait
+ # The rib cage yields on loading. The neck follows a little later.
+ var load_step := sin(2.0*stride-0.48)*gait
+ var follow := sin(2.0*stride-1.15)*gait
+ var glance := -0.075*cos(stride-0.30)*gait
+ var roll := cos(stride-0.52)*gait
  var bank := -turn_lean*gait
  var center := rig.get_bone_rest(joints.Pelvis).origin
  center.x -= 0.038*weight
- center.y -= (0.123+0.014*sin(2.0*stride))*gait
+ center.y -= (0.123+0.007*sin(2.0*stride))*gait
  rig.set_bone_pose_position(joints.Pelvis,center)
- _pose("Pelvis",0,hips,0.025*weight)
- _pose("Spine",0.47*body_pitch,0.45*(shoulders-hips),0.55*bank-0.023*weight)
- _pose("Chest",0.014*breath+0.53*body_pitch+0.16*reach,-0.07+0.55*(shoulders-hips)+twist,0.45*bank+0.032*weight)
- _pose("Head",0.045+0.012*breath-0.83*body_pitch,0.08+0.02*sin(elapsed*0.69)-0.74*twist-0.8*shoulders,-0.027*weight-0.75*bank)
+ _pose("Pelvis",0.27*body_pitch,hips,0.025*weight)
+ _pose("Spine",0.43*body_pitch+0.012*load_step,0.45*(shoulders-hips),0.55*bank-0.023*weight)
+ _pose("Chest",0.014*breath+0.30*body_pitch+0.028*load_step+0.16*reach,-0.07+0.55*(shoulders-hips)+twist,0.45*bank+0.065*roll)
+ _pose("Head",0.045+0.012*breath-0.71*body_pitch-0.04*load_step+0.025*follow,0.08+0.02*sin(elapsed*0.69)-0.74*twist-shoulders+glance,-0.04*roll-0.75*bank)
  for k in ["R", "L"]:
   var side := 1.0 if k == "L" else -1.0
   var cycle := stride + (PI if k == "L" else 0.0)
@@ -253,7 +258,7 @@ func _physics_process(delta: float) -> void:
   var pump := cos(cycle+0.12)*gait
   var lift := 0.97*wind + 0.56*through + 0.44*reach if k=="R" else 0.29*wind - 0.21*through
   var sweep := -0.28*wind + 0.72*through + 0.32*reach if k=="R" else 0.0
-  _pose("Arm"+k, (0.16 if k=="R" else 0.43)*pump-lift, sweep + side*0.04*gait, side*(0.075+0.025*breath+0.18*wind) - 0.035*weight)
+  _pose("Arm"+k, (0.16 if k=="R" else 0.43)*pump-lift-0.55*body_pitch, sweep + side*0.04*gait, side*(0.075+0.025*breath+0.18*wind) - 0.035*weight)
   _pose("Elbow"+k, -(0.18 if k=="R" else 0.48)*gait + 0.12*pump - (0.26+0.50*wind-0.21*reach if combat and k=="R" else 0.0))
  if combat:
   var guard := Quaternion.from_euler(Vector3(-1.03, -0.34, -0.16))

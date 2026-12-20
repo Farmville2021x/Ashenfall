@@ -250,11 +250,11 @@ func _physics_process(delta: float) -> void:
  var twist := -0.52*wind + 0.67*through
  var weight := cos(stride-0.78)*gait
  var hips := 0.092*cos(stride+0.47)*gait
- var shoulders := -0.17*cos(stride+0.12)*gait
+ var shoulders := -0.213*cos(stride+0.08)*gait
  # The rib cage yields on loading. The neck follows a little later.
  var load_step := sin(2.0*stride-0.48)*gait
  var follow := sin(2.0*stride-1.15)*gait
- var glance := -0.075*cos(stride-0.30)*gait
+ var glance := -0.093*cos(stride-0.39)*gait
  var roll := cos(stride-0.52)*gait
  var bank := -turn_lean*gait
  var center := rig.get_bone_rest(joints.Pelvis).origin
@@ -262,24 +262,56 @@ func _physics_process(delta: float) -> void:
  center.y -= (0.123+0.007*sin(2.0*stride))*gait
  rig.set_bone_pose_position(joints.Pelvis,center)
  _pose("Pelvis",0.27*body_pitch,hips,0.025*weight)
- _pose("Spine",0.43*body_pitch+0.012*load_step,0.45*(shoulders-hips),0.55*bank-0.023*weight)
- _pose("Chest",0.014*breath+0.30*body_pitch+0.028*load_step+0.16*reach,-0.07+0.55*(shoulders-hips)+twist,0.45*bank+0.065*roll)
- _pose("Head",0.045+0.012*breath-0.71*body_pitch-0.04*load_step+0.025*follow,0.08+0.02*sin(elapsed*0.69)-0.74*twist-shoulders+glance,-0.04*roll-0.75*bank)
+ _pose("Spine",0.43*body_pitch+0.012*load_step,0.45*(shoulders-hips)+0.04*sin(stride)*gait,0.55*bank-0.023*weight)
+ _pose("Chest",0.014*breath+0.30*body_pitch+0.028*load_step+0.16*reach,-0.07+0.55*(shoulders-hips)+twist,0.45*bank+0.077*roll)
+ _pose("Head",0.045+0.012*breath-0.71*body_pitch-0.04*load_step+0.031*follow,0.08+0.02*sin(elapsed*0.69)-0.74*twist-shoulders+glance,-0.04*roll-0.75*bank)
  for k in ["R", "L"]:
   var side := 1.0 if k == "L" else -1.0
   var cycle := stride + (PI if k == "L" else 0.0)
   _leg(k,side,fposmod(cycle/TAU,1.0))
-  var pump := cos(cycle+0.12)*gait
-  var lift := 0.97*wind + 0.56*through + 0.44*reach if k=="R" else 0.29*wind - 0.21*through
-  var sweep := -0.28*wind + 0.72*through + 0.32*reach if k=="R" else 0.0
-  _pose("Arm"+k, (0.095 if k=="R" else 0.49)*pump-lift+(0.04 if k=="R" else 0.08)*gait, sweep + side*0.04*gait, side*(0.075+0.025*breath+0.18*wind) - 0.035*weight)
-  _pose("Elbow"+k, -(0.47 if k=="R" else 0.88)*gait + (0.045 if k=="R" else 0.18)*pump - (0.26+0.50*wind-0.21*reach if combat and k=="R" else 0.0))
+  if not combat:
+   _pose("Arm"+k,0,0,side*(0.075+0.025*breath))
  if combat:
-  var guard := Quaternion.from_euler(Vector3(-1.03, -0.34, -0.16))
-  var direction := Quaternion.from_euler(Vector3(-2.18+0.97*cut+0.31*reach+0.95*recover, -1.07+2.58*cut+0.13*reach, -0.12))
-  var hand := rig.get_bone_global_pose(joints.HandR).basis.get_rotation_quaternion()
-  # Carry the blade outside the knee and let the wrist absorb the arm swing.
-  var carry := Quaternion.from_euler(Vector3(-0.98+0.055*cos(stride-0.2),-0.49+0.07*sin(stride),-0.13))
-  guard = guard.slerp(hand.inverse()*carry,gait)
-  rig.set_bone_pose_rotation(joints.Blade, guard.slerp(hand.inverse()*direction, wind+through))
+  _greatsword(wind,through,cut,reach,breath)
  _drape(delta, speed, twist)
+
+# The blade pivot is inside the right fist. The second fist sits just
+# above the pommel, with both elbows free to flex as the shoulders move.
+const HALF_GRIP := 0.076
+func _greatsword(wind: float, through: float, cut: float, reach: float, breath: float) -> void:
+ var sway := cos(stride-0.37)*gait
+ var settle := sin(stride*2.0-0.95)*gait
+ var rest := Vector3(-0.04+0.085*sway,1.49-0.105*gait+0.028*settle+0.014*breath,0.49+0.17*gait+0.032*sway)
+ var center := rest.lerp(Vector3(-0.31,1.90,0.53),wind)
+ center += through*(Vector3(0.32,1.43,0.46)-rest)+Vector3(0,0,0.29)*reach
+ var guard := Quaternion.from_euler(Vector3(-2.11+0.075*gait+0.06*settle,-0.86+0.16*sway,-0.1))
+ var slash := Quaternion.from_euler(Vector3(-2.37+1.30*cut+0.23*reach,-1.12+2.62*cut,-0.12))
+ var blade := guard.slerp(slash,wind+through)
+ var offset := blade*Vector3.DOWN*HALF_GRIP
+ # Constrain the shared hilt first so neither arm can pull off during a cut.
+ for pass_index in 3:
+  for k in ["R","L"]:
+   var anchor := rig.get_bone_global_pose(joints["Arm"+k]).origin
+   var pivot := anchor + (offset if k=="L" else -offset)
+   center = pivot + (center-pivot).limit_length(0.80)
+ _grip("R",-1.0,center+offset)
+ _grip("L",1.0,center-offset)
+ var hand := rig.get_bone_global_pose(joints.HandR).basis.get_rotation_quaternion()
+ rig.set_bone_pose_rotation(joints.Blade,hand.inverse()*blade)
+
+func _grip(k: String, side: float, grip: Vector3) -> void:
+ var arm: int = joints["Arm"+k]
+ var elbow: int = joints["Elbow"+k]
+ var upper := rig.get_bone_rest(elbow).origin
+ var lower := rig.get_bone_rest(joints["Hand"+k]).origin + Vector3(side*0.0106,-0.1113,0.0636)
+ var delta_grip := grip-rig.get_bone_global_pose(arm).origin
+ var d := maxf(0.001,delta_grip.length())
+ var axis := delta_grip/d
+ var pole := Vector3(side*0.82,-1.0,-0.54).slide(axis).normalized()
+ var along := (upper.length_squared()-lower.length_squared()+d*d)/(2.0*d)
+ var bend := axis*along+pole*sqrt(maxf(0,upper.length_squared()-along*along))
+ var shoulder := Quaternion(upper.normalized(),bend.normalized())
+ var forearm := Quaternion(lower.normalized(),(delta_grip-bend).normalized())
+ var chest := rig.get_bone_global_pose(joints.Chest).basis.get_rotation_quaternion()
+ rig.set_bone_pose_rotation(arm,chest.inverse()*shoulder)
+ rig.set_bone_pose_rotation(elbow,shoulder.inverse()*forearm)

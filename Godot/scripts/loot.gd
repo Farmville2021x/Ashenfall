@@ -7,6 +7,16 @@ const BASES := {
     "Gloves": ["Iron Grips", 3], "Boots": ["Marching Boots", 4],
     "Weapon": ["Greatsword", 0]
 }
+# Maximum sockets follow PoE-style equipment classes. Jewelry never has sockets.
+const SOCKET_CAPS := {"Chest": 6, "Helmet": 4, "Gloves": 4, "Boots": 4,
+    "Offhand": 3, "Belt": 0, "Amulet": 0, "Ring 1": 0, "Ring 2": 0}
+
+static func max_sockets(slot: String, item: Dictionary = {}) -> int:
+    if slot == "Weapon":
+        # Existing Greatsword drops are two-handed. Future one-handers use 3.
+        return 3 if bool(item.get("one_handed", false)) or str(item.get("handedness", "two_handed")) == "one_handed" else 6
+    return int(SOCKET_CAPS.get(slot, 0))
+
 const PREFIX := ["life", "armor", "flask", "on_kill", "damage"]
 const SUFFIX := ["speed", "dodge", "crit", "haste", "gold"]
 const MODS := {
@@ -44,13 +54,14 @@ static func roll(rng: RandomNumberGenerator, level: int) -> Dictionary:
     var sockets := []
     var gems := []
     var links := []
-    var n := rng.randi_range(2,6)
+    var cap := max_sockets(slot, {"handedness": "two_handed" if slot == "Weapon" else ""})
+    var n := rng.randi_range(2, cap) if cap >= 2 else cap
     for i in range(n):
         sockets.append(["red","green","blue"][rng.randi_range(0,2)])
         gems.append(-1)
         if i > 0:
             links.append(rng.randf() < 0.60)
-    if not links.has(true):
+    if not links.is_empty() and not links.has(true):
         links[rng.randi_range(0,n-2)] = true
     return {
         "slot":slot, "name":BASES[slot][0], "rarity":rarity, "affixes":affixes,

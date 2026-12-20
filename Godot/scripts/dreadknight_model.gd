@@ -16,13 +16,12 @@ var drift := Vector2.ZERO
 var inertia := Vector2.ZERO
 var clearance := 0.0
 var last_yaw := 0.0
-var locomotion_speed := 0.0
-var footfall := 0.0
+var last_position := Vector3.ZERO
 var turn_lean := 0.0
 var previous_facing := 0.0
 var previous_speed := 0.0
 var body_pitch := 0.0
-var shoulder_sway := 0.0
+
 
 func _ready() -> void:
  name = "Dreadknight"
@@ -39,6 +38,7 @@ func _ready() -> void:
   shroud.extra_cull_margin = 1.5
  last_yaw = global_rotation.y
  previous_facing = global_rotation.y
+ last_position = global_position
  for eye in [-1.0, 1.0]:
   var socket := BoneAttachment3D.new()
   rig.add_child(socket)
@@ -146,27 +146,84 @@ func _drape(delta: float, speed: float, twist: float) -> void:
  shroud.set_blend_shape_value(3, -flutter*sin(wave))
  shroud.set_blend_shape_value(4, clearance)
 
-func _process(delta: float) -> void:
+# One full right-to-right stride in unscaled rig units.
+const STRIDE_LENGTH := 4.6
+# Ankle keys: phase, forward offset, lift, toe pitch. The first quarter
+# rolls from heel to toe. Then the heel folds up and the knee leads.
+const BOOT := [
+ Vector4(0.0, 0.49, 0.018, -0.15),
+ Vector4(0.055, 0.237, 0.0, 0.0),
+ Vector4(0.16, -0.246, 0.0, 0.0),
+ Vector4(0.25, -0.66, 0.111, 0.49),
+ Vector4(0.34, -0.83, 0.34, 0.91),
+ Vector4(0.46, -0.58, 0.48, 1.03),
+ Vector4(0.61, 0.02, 0.35, 0.57),
+ Vector4(0.76, 0.52, 0.19, 0.04),
+ Vector4(0.89, 0.74, 0.095, -0.24),
+ Vector4(1.0, 0.49, 0.018, -0.15)
+]
+
+func _boot_path(phase: float) -> Vector3:
+ for i in range(1, BOOT.size()):
+  var a: Vector4 = BOOT[i-1]
+  var b: Vector4 = BOOT[i]
+  if phase <= b.x:
+   var u := (phase-a.x)/(b.x-a.x)
+   var v := smoothstep(0.0, 1.0, u)
+   var z := lerpf(a.y, b.y, v)
+   if phase <= 0.25:
+    z = 0.49 - phase*STRIDE_LENGTH
+   else:
+    # Hermite tangents match ground speed across contact and toe-off.
+    var before: Vector4 = BOOT[i-2]
+    var after: Vector4 = BOOT[(i+1)%BOOT.size()]
+    var out_rate := -STRIDE_LENGTH if i == 4 else (b.y-before.y)/(b.x-before.x)
+    var in_rate := -STRIDE_LENGTH if i == BOOT.size()-1 else (after.y-a.y)/(after.x-a.x)
+    z += u*(1.0-u)*(b.x-a.x)*((1.0-u)*out_rate-u*in_rate)
+   return Vector3(z, lerpf(a.z,b.z,v), lerpf(a.w,b.w,v))
+ return Vector3.ZERO
+
+# Solve each chain in skeleton space so rotating the hips doesn't drag a boot.
+func _leg(k: String, side: float, phase: float) -> void:
+ var thigh: int = joints["Thigh"+k]
+ var knee: int = joints["Knee"+k]
+ var ankle: int = joints["Foot"+k]
+ var upper := rig.get_bone_rest(knee).origin
+ var lower := rig.get_bone_rest(ankle).origin
+ var hip := rig.get_bone_global_pose(thigh).origin
+ var path := _boot_path(phase)*gait
+ var goal := rig.get_bone_global_rest(ankle).origin + Vector3(-side*0.115*gait,path.y,path.x)
+ var axis := (goal-hip).normalized()
+ var distance := clampf(hip.distance_to(goal),0.1,upper.length()+lower.length()-0.0001)
+ var along := (upper.length_squared()-lower.length_squared()+distance*distance)/(2.0*distance)
+ var pole := Vector3(side*0.16,0,1).slide(axis).normalized()
+ var shin_start := axis*along + pole*sqrt(maxf(0,upper.length_squared()-along*along))
+ var femur := Quaternion(upper.normalized(),shin_start.normalized())
+ var shin := Quaternion(lower.normalized(),(axis*distance-shin_start).normalized())
+ var pelvis := rig.get_bone_global_pose(joints.Pelvis).basis.get_rotation_quaternion()
+ rig.set_bone_pose_rotation(thigh,pelvis.inverse()*femur)
+ rig.set_bone_pose_rotation(knee,femur.inverse()*shin)
+ rig.set_bone_pose_rotation(ankle,shin.inverse()*Quaternion(Vector3.RIGHT,path.z))
+
+func _physics_process(delta: float) -> void:
  elapsed += delta
  var speed := 0.0
- if combat and get_parent() is CharacterBody3D:
-  speed = clampf((get_parent() as CharacterBody3D).velocity.length() / 7.5, 0.0, 1.4)
- # Smooth changes in stride length and cadence so starts and stops have weight.
- locomotion_speed = move_toward(locomotion_speed, speed, (4.8 if speed > locomotion_speed else 7.5)*delta)
- gait = smoothstep(0.04, 0.65, locomotion_speed)
- # Cadence tracks travel speed; no in-place stepping while stopping.
- stride += delta * 8.5 * locomotion_speed
+ if combat:
+  var travel := global_position-last_position
+  last_position = global_position
+  travel.y = 0
+  var meters := travel.length()
+  if meters < 2.0 and delta > 0.0:
+   speed = clampf(meters/(7.5*delta),0.0,1.4)
+   stride += TAU*meters/(STRIDE_LENGTH*global_basis.z.length())
+ gait = move_toward(gait, smoothstep(0.0,0.75,speed),delta*(12.0 if speed > 0 else 8.0))
  var yaw := global_rotation.y
  var yaw_rate := angle_difference(previous_facing,yaw)/maxf(delta,0.001)
  previous_facing = yaw
  turn_lean = lerpf(turn_lean,clampf(yaw_rate*0.055,-0.17,0.17),1.0-exp(-9.0*delta))
- var braking := clampf((previous_speed-speed)*0.32,-0.045,0.045)
- previous_speed = lerpf(previous_speed,speed,1.0-exp(-7.0*delta))
- body_pitch = lerpf(body_pitch,braking + 0.055*gait,1.0-exp(-7.0*delta))
- shoulder_sway = lerpf(shoulder_sway,sin(stride)*gait,1.0-exp(-11.0*delta))
- footfall = lerpf(footfall,absf(sin(stride))*gait,1.0-exp(-13.0*delta))
- # Remove the vertical root bounce that made the entire character bob.
- position.y = lerpf(position.y,0.0,1.0-exp(-12.0*delta))
+ var drive := clampf(speed-previous_speed,-0.6,0.6)
+ previous_speed = lerpf(previous_speed,speed,1.0-exp(-10.0*delta))
+ body_pitch = lerpf(body_pitch,0.14*gait+0.085*drive,1.0-exp(-14.0*delta))
  var breath := sin(elapsed * 1.65)
  # Load the right shoulder, cut diagonally through center, then recover.
  var t := attack_phase
@@ -177,24 +234,27 @@ func _process(delta: float) -> void:
  var through := cut-recover
  var reach := smoothstep(0.25, CONTACT, t)-smoothstep(CONTACT, 0.82, t)
  var twist := -0.52*wind + 0.67*through
- # Hips drive the stride; shoulders counter-rotate instead of riding as a rigid block.
- _pose("Pelvis", -0.2*body_pitch, -0.075*shoulder_sway, -0.018*gait*sin(stride) + 0.22*turn_lean)
- _pose("Chest", 0.014*breath + body_pitch + 0.16*reach, -0.07 + 0.11*shoulder_sway + twist, 0.035*shoulder_sway + turn_lean)
- _pose("Head", 0.045 + 0.012*breath - 0.45*body_pitch, 0.08 + 0.02*sin(elapsed*0.69) - 0.74*twist - 0.06*shoulder_sway, -0.025*shoulder_sway - 0.55*turn_lean)
+ var weight := cos(stride-0.78)*gait
+ var hips := 0.092*cos(stride+0.47)*gait
+ var shoulders := -0.124*cos(stride+0.19)*gait
+ var bank := -turn_lean*gait
+ var center := rig.get_bone_rest(joints.Pelvis).origin
+ center.x -= 0.038*weight
+ center.y -= (0.123+0.014*sin(2.0*stride))*gait
+ rig.set_bone_pose_position(joints.Pelvis,center)
+ _pose("Pelvis",0,hips,0.025*weight)
+ _pose("Spine",0.47*body_pitch,0.45*(shoulders-hips),0.55*bank-0.023*weight)
+ _pose("Chest",0.014*breath+0.53*body_pitch+0.16*reach,-0.07+0.55*(shoulders-hips)+twist,0.45*bank+0.032*weight)
+ _pose("Head",0.045+0.012*breath-0.83*body_pitch,0.08+0.02*sin(elapsed*0.69)-0.74*twist-0.8*shoulders,-0.027*weight-0.75*bank)
  for k in ["R", "L"]:
   var side := 1.0 if k == "L" else -1.0
   var cycle := stride + (PI if k == "L" else 0.0)
-  var step := sin(cycle)*gait
-  var swing := maxf(0.0,cos(cycle))*gait
-  var bend := 0.08*gait + 0.52*swing
-  # The planted foot straightens; the lifted foot clears the ground.
-  _pose("Thigh"+k, 0.44*step - 0.12*bend + 0.04*gait)
-  _pose("Knee"+k, bend)
-  _pose("Foot"+k, -0.24*step - 0.34*bend - 0.04*gait)
+  _leg(k,side,fposmod(cycle/TAU,1.0))
+  var pump := cos(cycle+0.12)*gait
   var lift := 0.97*wind + 0.56*through + 0.44*reach if k=="R" else 0.29*wind - 0.21*through
   var sweep := -0.28*wind + 0.72*through + 0.32*reach if k=="R" else 0.0
-  _pose("Arm"+k, -0.25*step-lift, sweep + side*0.04*gait, side*(0.075+0.025*breath+0.18*wind) - 0.025*shoulder_sway)
-  _pose("Elbow"+k, -0.16*gait - 0.07*maxf(0.0,step) - (0.26+0.50*wind-0.21*reach if combat and k=="R" else 0.0))
+  _pose("Arm"+k, (0.16 if k=="R" else 0.43)*pump-lift, sweep + side*0.04*gait, side*(0.075+0.025*breath+0.18*wind) - 0.035*weight)
+  _pose("Elbow"+k, -(0.18 if k=="R" else 0.48)*gait + 0.12*pump - (0.26+0.50*wind-0.21*reach if combat and k=="R" else 0.0))
  if combat:
   var guard := Quaternion.from_euler(Vector3(-1.03, -0.34, -0.16))
   var direction := Quaternion.from_euler(Vector3(-2.18+0.97*cut+0.31*reach+0.95*recover, -1.07+2.58*cut+0.13*reach, -0.12))

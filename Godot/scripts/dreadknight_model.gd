@@ -1,5 +1,11 @@
 extends Node3D
 
+# The grip and separate hooked guard keep their original rig dimensions.
+const BLADE_ROOT := Vector3(-0.520,1.0759,0.1696)
+const BLADE_SCALE := Vector3(1.6,1.70,1.45)
+static var greatsword_mesh: ArrayMesh
+var weapon: MeshInstance3D
+
 const MODEL := preload("res://Forsaken.glb")
 const SLOTS := ["Cuirass", "MantleR", "MantleL", "Belt", "Tassets", "Gauntlets", "Greaves", "Shroud", "Tabard", "Greatsword"]
 var rig: Skeleton3D
@@ -37,6 +43,11 @@ func _ready() -> void:
  rig = model.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
  for i in range(rig.get_bone_count()):
   joints[rig.get_bone_name(i)] = i
+ weapon = rig.find_child("Greatsword",true,false) as MeshInstance3D
+ if weapon:
+  if greatsword_mesh == null:
+   greatsword_mesh = _forge_blade(weapon.mesh)
+  weapon.mesh = greatsword_mesh
  var bindings := {"Cuirass":"Chest","MantleR":"ArmR","MantleL":"ArmL","Greatsword":"Blade"}
  for slot in bindings:
   var bone: String = bindings[slot]
@@ -60,6 +71,32 @@ func _ready() -> void:
   light.light_color = Color("#479cff")
   light.light_energy = 0.42
   light.omni_range = 0.094
+
+# Scale the blade, its bevels and the inlaid runes together in bind space.
+# Preserve skin weights, UVs and the original shared model.
+func _forge_blade(source: Mesh) -> ArrayMesh:
+ var result := ArrayMesh.new()
+ for i in source.get_surface_count():
+  var arrays := source.surface_get_arrays(i)
+  var material := source.surface_get_material(i)
+  if material.resource_name in ["BladeSteel","Edge","Frost"]:
+   var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+   var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+   var tangents: PackedFloat32Array = arrays[Mesh.ARRAY_TANGENT]
+   for j in vertices.size():
+    vertices[j] = BLADE_ROOT + (vertices[j]-BLADE_ROOT)*BLADE_SCALE
+    normals[j] = (normals[j]/BLADE_SCALE).normalized()
+    var idx := j*4
+    var tangent := (Vector3(tangents[idx],tangents[idx+1],tangents[idx+2])*BLADE_SCALE).normalized()
+    tangents[idx] = tangent.x
+    tangents[idx+1] = tangent.y
+    tangents[idx+2] = tangent.z
+   arrays[Mesh.ARRAY_VERTEX] = vertices
+   arrays[Mesh.ARRAY_NORMAL] = normals
+   arrays[Mesh.ARRAY_TANGENT] = tangents
+  result.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,arrays)
+  result.surface_set_material(i,material)
+ return result
 
 func show_slot(slot: String, enabled: bool) -> void:
  if slot in SLOTS:
@@ -304,9 +341,10 @@ func _physics_process(delta: float) -> void:
   var side := 1.0 if k == "L" else -1.0
   var cycle := stride + (PI if k == "L" else 0.0)
   _leg(k,side,fposmod(cycle/TAU,1.0))
-  if not combat:
+  if not combat and (not weapon or not weapon.visible):
    _pose("Arm"+k,0,0,side*(0.075+0.025*breath))
- if combat:
+   _pose("Elbow"+k,0)
+ if combat or (weapon and weapon.visible):
   _greatsword(wind,through,cut,reach,breath)
  _drape(delta, speed, twist)
 
@@ -319,8 +357,8 @@ func _greatsword(wind: float, through: float, cut: float, reach: float, breath: 
  var rest := Vector3(-0.085+0.045*sway,1.49-0.105*gait+0.027*settle+0.014*breath,0.49+0.135*gait-0.044*sway)
  var center := rest.lerp(Vector3(-0.36,1.99,0.405),wind)
  center += through*(Vector3(0.44,1.265,0.47)-rest)+Vector3(0,-0.075,0.445)*reach
- var guard := Quaternion.from_euler(Vector3(-2.11+0.075*gait+0.025*settle,-0.86-0.125*sway+0.27*carry_lag,-0.1))
- var slash := Quaternion.from_euler(Vector3(-2.56+1.61*cut+0.335*reach,-1.33+3.04*cut,-0.12))
+ var guard := Quaternion.from_euler(Vector3(-1.98+0.075*gait+0.025*settle,-0.86-0.125*sway+0.27*carry_lag,-0.1))
+ var slash := Quaternion.from_euler(Vector3(-2.56+1.32*cut+0.48*reach,-1.33+3.04*cut,-0.12))
  var blade := guard.slerp(slash,wind+through)
  # Draw the edge back below the strike line, then lift it into guard.
  if attack_phase > 0.69:
@@ -328,6 +366,9 @@ func _greatsword(wind: float, through: float, cut: float, reach: float, breath: 
   var tuck := 4.0*reset*(1.0-reset)
   blade = Quaternion(Vector3.RIGHT,0.39*tuck)*blade
   center.z -= 0.105*tuck
+ if not combat:
+  # Present the broad face and rune inlay to the selection camera.
+  blade = blade*Quaternion(Vector3.UP,1.18)
  var offset := blade*Vector3.DOWN*HALF_GRIP
  # Constrain the shared hilt first so neither arm can pull off during a cut.
  for pass_index in 3:

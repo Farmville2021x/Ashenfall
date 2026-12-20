@@ -10,6 +10,8 @@ var gait := 0.0
 var elapsed := 0.0
 const CONTACT := 0.48
 var attack_phase := 1.0
+var connected := false
+var brace := 0.0
 var shroud: MeshInstance3D
 static var cloth: ArrayMesh
 var drift := Vector2.ZERO
@@ -219,6 +221,9 @@ func _leg(k: String, side: float, phase: float) -> void:
  var hip := rig.get_bone_global_pose(thigh).origin
  var path := _boot_path(phase)*gait
  var goal := rig.get_bone_global_rest(ankle).origin + Vector3(-side*0.115*gait,path.y,path.x)
+ # Shift the lead boot forward while loading the back leg.
+ goal.z += side*brace*0.16
+ goal.x += side*brace*0.035
  var axis := (goal-hip).normalized()
  var distance := clampf(hip.distance_to(goal),0.1,upper.length()+lower.length()-0.0001)
  var along := (upper.length_squared()-lower.length_squared()+distance*distance)/(2.0*distance)
@@ -260,15 +265,22 @@ func _physics_process(delta: float) -> void:
  previous_speed = lerpf(previous_speed,speed,1.0-exp(-10.0*delta))
  body_pitch = lerpf(body_pitch,(0.26+0.055*speed)*gait+0.09*drive*gait,1.0-exp(-14.0*delta))
  var breath := sin(elapsed * 1.65)
- # Load the right shoulder, cut diagonally through center, then recover.
+ # Hold only the rendered pose on contact. The attack clock keeps running.
  var t := attack_phase
- var load_up := smoothstep(0.0, 0.29, t)
- var cut := smoothstep(0.29, 0.67, t)
- var recover := smoothstep(0.67, 1.0, t)
+ if connected and t >= CONTACT and t < 0.69:
+  t = maxf(CONTACT,t-0.075)
+ var load_up := smoothstep(0.0, 0.32, t)
+ var cut := smoothstep(0.345, 0.615, t)
+ var recover := smoothstep(0.69, 1.0, t)
  var wind := load_up-cut
  var through := cut-recover
- var reach := smoothstep(0.25, CONTACT, t)-smoothstep(CONTACT, 0.82, t)
- var twist := -0.52*wind + 0.67*through
+ var reach := smoothstep(0.29, CONTACT, t)-smoothstep(CONTACT, 0.72, t)
+ # Uncoil from the ground up. The pelvis leads the chest and the blade.
+ var drive_cut := smoothstep(0.245, 0.535, t)
+ var torso_cut := smoothstep(0.30, 0.60, t)
+ var twist := -0.68*load_up + 1.48*torso_cut - 0.80*recover
+ var hip_turn := -0.19*load_up+0.45*drive_cut-0.26*recover
+ brace = (smoothstep(0.0,0.26,t)-smoothstep(0.73,1.0,t))*(1.0-gait)
  var weight := cos(stride-0.78)*gait
  var hips := 0.092*cos(stride+0.47)*gait
  var shoulders := -0.213*cos(stride+0.08)*gait - 0.20*carry_lag + 0.022*breath
@@ -279,14 +291,14 @@ func _physics_process(delta: float) -> void:
  var roll := cos(stride-0.52)*gait
  var bank := -turn_lean*gait
  var center := rig.get_bone_rest(joints.Pelvis).origin
- center.x -= 0.048*weight+0.055*wind-0.043*through
- center.z += 0.082*reach-0.038*wind
- center.y -= 0.055*wind+0.025*through
+ center.x -= 0.048*weight+0.084*load_up-0.155*drive_cut+0.071*recover
+ center.z += 0.168*drive_cut-0.074*load_up-0.094*recover+0.046*reach
+ center.y -= 0.115*wind+0.103*through+0.031*reach
  center.y -= (0.135+0.028*cos(2.0*stride-1.44))*gait
  rig.set_bone_pose_position(joints.Pelvis,center)
- _pose("Pelvis",0.27*body_pitch,hips+0.21*twist,0.025*weight)
- _pose("Spine",0.43*body_pitch+0.006*load_step,0.45*(shoulders-hips)+0.04*sin(stride)*gait,0.55*bank-0.023*weight)
- _pose("Chest",0.014*breath+0.30*body_pitch+0.014*load_step+0.16*reach,-0.07+0.55*(shoulders-hips)+0.79*twist,0.45*bank+0.077*roll)
+ _pose("Pelvis",0.27*body_pitch,hips+hip_turn,0.025*weight)
+ _pose("Spine",0.43*body_pitch+0.006*load_step+0.105*reach+0.095*through,0.45*(shoulders-hips)+0.04*sin(stride)*gait,0.55*bank-0.023*weight)
+ _pose("Chest",0.014*breath+0.30*body_pitch+0.014*load_step+0.16*reach,-0.07+0.55*(shoulders-hips)+twist-hip_turn,0.45*bank+0.077*roll-0.10*wind+0.13*through)
  _pose("Head",0.045+0.012*breath-0.71*body_pitch-0.02*load_step+0.018*follow,0.08+0.02*sin(elapsed*0.69)-0.74*twist-shoulders+glance,-0.04*roll-0.75*bank)
  for k in ["R", "L"]:
   var side := 1.0 if k == "L" else -1.0
@@ -305,11 +317,17 @@ func _greatsword(wind: float, through: float, cut: float, reach: float, breath: 
  var sway := cos(stride-0.37)*gait+0.62*carry_lag+0.13*breath
  var settle := -cos(stride*2.0-1.92)*gait
  var rest := Vector3(-0.085+0.045*sway,1.49-0.105*gait+0.027*settle+0.014*breath,0.49+0.135*gait-0.044*sway)
- var center := rest.lerp(Vector3(-0.31,1.90,0.53),wind)
- center += through*(Vector3(0.32,1.43,0.46)-rest)+Vector3(0,0,0.29)*reach
+ var center := rest.lerp(Vector3(-0.36,1.99,0.405),wind)
+ center += through*(Vector3(0.44,1.265,0.47)-rest)+Vector3(0,-0.075,0.445)*reach
  var guard := Quaternion.from_euler(Vector3(-2.11+0.075*gait+0.025*settle,-0.86-0.125*sway+0.27*carry_lag,-0.1))
- var slash := Quaternion.from_euler(Vector3(-2.37+1.30*cut+0.23*reach,-1.12+2.62*cut,-0.12))
+ var slash := Quaternion.from_euler(Vector3(-2.56+1.61*cut+0.335*reach,-1.33+3.04*cut,-0.12))
  var blade := guard.slerp(slash,wind+through)
+ # Draw the edge back below the strike line, then lift it into guard.
+ if attack_phase > 0.69:
+  var reset := smoothstep(0.69,1.0,attack_phase)
+  var tuck := 4.0*reset*(1.0-reset)
+  blade = Quaternion(Vector3.RIGHT,0.39*tuck)*blade
+  center.z -= 0.105*tuck
  var offset := blade*Vector3.DOWN*HALF_GRIP
  # Constrain the shared hilt first so neither arm can pull off during a cut.
  for pass_index in 3:

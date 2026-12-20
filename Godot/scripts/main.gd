@@ -1201,6 +1201,7 @@ func _attack(supports: int, pace: float) -> void:
     player.velocity = Vector3.ZERO
     if is_instance_valid(knight_actor):
         attack_duration = attack_cooldown
+        knight_actor.connected = false
         knight_actor.attack_phase = 0.0
         pending_supports = supports
         return
@@ -1219,6 +1220,9 @@ func _resolve_attack(supports: int) -> void:
                 damage *= 2
             var health := int(enemy.get_meta("hp")) - damage
             enemy.set_meta("hp", health)
+            if is_instance_valid(knight_actor):
+                knight_actor.connected = true
+                _greatsword_impact(enemy, diff.normalized(), health > 0)
             if health <= 0:
                 _spawn_gold(enemy.position)
                 hp = mini(max_hp,hp+int(bonuses.on_kill))
@@ -1237,3 +1241,39 @@ func _resolve_attack(supports: int) -> void:
                     passive_points += 1
                 _save_characters()
                 _update_hud()
+
+# Local feedback only. Never displace the collision body or delay the next hit.
+func _greatsword_impact(enemy: CharacterBody3D, away: Vector3, survives: bool) -> void:
+    if survives:
+        var body := enemy.get_child(0) as MeshInstance3D
+        if body:
+            var flinch := body.create_tween()
+            flinch.tween_property(body, "position", Vector3.UP*0.66 + away*0.19, 0.055).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+            flinch.tween_property(body, "position", Vector3.UP*0.7, 0.145).set_trans(Tween.TRANS_SINE)
+    var burst := MeshInstance3D.new()
+    var sparks := ImmediateMesh.new()
+    var frost := StandardMaterial3D.new()
+    frost.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+    frost.vertex_color_use_as_albedo = true
+    frost.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+    frost.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+    frost.cull_mode = BaseMaterial3D.CULL_DISABLED
+    sparks.surface_begin(Mesh.PRIMITIVE_TRIANGLES, frost)
+    for i in 11:
+        var angle := i*2.4
+        var ray := (Vector3(cos(angle), 0.36 + 0.45*sin(3*angle), sin(angle)) + away*0.45).normalized()
+        var width := ray.cross(Vector3.UP).normalized()*0.034
+        sparks.surface_set_color(Color(0.86,0.97,1))
+        sparks.surface_add_vertex(-width)
+        sparks.surface_add_vertex(width)
+        sparks.surface_set_color(Color(0.18,0.65,1,0))
+        sparks.surface_add_vertex(ray*(0.42+0.13*(i%4)))
+    sparks.surface_end()
+    burst.mesh = sparks
+    add_child(burst)
+    burst.position = enemy.position + Vector3.UP*0.86 - away*0.29
+    burst.scale = Vector3.ONE*0.34
+    var fade := burst.create_tween().set_parallel()
+    fade.tween_property(burst,"scale",Vector3.ONE*1.35,0.135).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+    fade.tween_property(frost,"albedo_color:a",0.0,0.135)
+    fade.chain().tween_callback(burst.queue_free)

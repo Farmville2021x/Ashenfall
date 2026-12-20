@@ -16,6 +16,11 @@ var drift := Vector2.ZERO
 var inertia := Vector2.ZERO
 var clearance := 0.0
 var last_yaw := 0.0
+var locomotion_speed := 0.0
+var footfall := 0.0
+var turn_lean := 0.0
+var previous_facing := 0.0
+var previous_speed := 0.0
 
 func _ready() -> void:
  name = "Dreadknight"
@@ -31,6 +36,7 @@ func _ready() -> void:
   shroud.mesh = cloth
   shroud.extra_cull_margin = 1.5
  last_yaw = global_rotation.y
+ previous_facing = global_rotation.y
  for eye in [-1.0, 1.0]:
   var socket := BoneAttachment3D.new()
   rig.add_child(socket)
@@ -141,10 +147,20 @@ func _drape(delta: float, speed: float, twist: float) -> void:
 func _process(delta: float) -> void:
  elapsed += delta
  var speed := 0.0
- if combat:
-  speed = clampf((get_parent() as CharacterBody3D).velocity.length() / 7.5, 0, 1.35)
- gait = move_toward(gait, minf(speed, 1.0), 7.0 * delta)
- stride += delta * 19.0 * maxf(speed, gait)
+ if combat and get_parent() is CharacterBody3D:
+  speed = clampf((get_parent() as CharacterBody3D).velocity.length() / 7.5, 0.0, 1.4)
+ # Smooth changes in stride length and cadence so starts and stops have weight.
+ locomotion_speed = move_toward(locomotion_speed, speed, (4.8 if speed > locomotion_speed else 7.5)*delta)
+ gait = smoothstep(0.04, 0.65, locomotion_speed)
+ stride += delta * (4.0 + 9.0*locomotion_speed) * gait
+ var yaw := global_rotation.y
+ var yaw_rate := angle_difference(previous_facing,yaw)/maxf(delta,0.001)
+ previous_facing = yaw
+ turn_lean = lerpf(turn_lean,clampf(yaw_rate*0.055,-0.17,0.17),1.0-exp(-9.0*delta))
+ var braking := clampf((previous_speed-speed)*2.8,-0.24,0.24)
+ previous_speed = speed
+ footfall = lerpf(footfall,absf(sin(stride))*gait,1.0-exp(-13.0*delta))
+ position.y = lerpf(position.y,0.018*footfall,1.0-exp(-12.0*delta))
  var breath := sin(elapsed * 1.65)
  # Load the right shoulder, cut diagonally through center, then recover.
  var t := attack_phase
@@ -155,18 +171,21 @@ func _process(delta: float) -> void:
  var through := cut-recover
  var reach := smoothstep(0.25, CONTACT, t)-smoothstep(CONTACT, 0.82, t)
  var twist := -0.52*wind + 0.67*through
- _pose("Chest", 0.014*breath + 0.09*gait + 0.16*reach, -0.07 + 0.13*gait*sin(stride) + twist)
+ _pose("Chest", 0.014*breath + 0.035*gait + braking + 0.16*reach, -0.07 + 0.055*gait*sin(stride) + twist, turn_lean)
  _pose("Head", 0.045 + 0.021*breath, 0.08 + 0.06*sin(elapsed*0.69) - 0.74*twist)
  for k in ["R", "L"]:
   var side := 1.0 if k == "L" else -1.0
-  var step := sin(stride)*side*gait
-  var bend := 0.83*maxf(0, -cos(stride)*side)*gait
-  _pose("Thigh"+k, 0.62*step - 0.38*bend)
+  var cycle := stride + (PI if k == "L" else 0.0)
+  var step := sin(cycle)*gait
+  var swing := maxf(0.0,cos(cycle))*gait
+  var bend := 0.12*gait + 0.72*swing
+  # The planted foot straightens; the lifted foot clears the ground.
+  _pose("Thigh"+k, 0.53*step - 0.16*bend + 0.07*gait)
   _pose("Knee"+k, bend)
-  _pose("Foot"+k, -0.29*step - 0.34*bend)
+  _pose("Foot"+k, -0.32*step - 0.38*bend - 0.07*gait)
   var lift := 0.97*wind + 0.56*through + 0.44*reach if k=="R" else 0.29*wind - 0.21*through
   var sweep := -0.28*wind + 0.72*through + 0.32*reach if k=="R" else 0.0
-  _pose("Arm"+k, -0.32*step-lift, sweep, side*(0.035+0.014*breath+0.18*wind))
+  _pose("Arm"+k, -0.22*step-lift, sweep, side*(0.035+0.014*breath+0.18*wind))
   _pose("Elbow"+k, -0.1*gait - (0.26+0.50*wind-0.21*reach if combat and k=="R" else 0.0))
  if combat:
   var guard := Quaternion.from_euler(Vector3(-1.03, -0.34, -0.16))

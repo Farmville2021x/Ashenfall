@@ -156,21 +156,21 @@ func _drape(delta: float, speed: float, twist: float) -> void:
  shroud.set_blend_shape_value(4, clearance)
 
 # One full right-to-right stride in unscaled rig units.
-const STRIDE_LENGTH := 5.5
-const STANCE := 0.20
-# Phase, forward offset, heel lift and pitch. The heel folds behind the
-# thigh before the shin swings through beneath a still-flexed knee.
+const STRIDE_LENGTH := 5.2
+const STANCE := 0.263
+# Phase, ankle travel, height and pitch. During stance the pivot rolls
+# from the heel to the toes. The free ankle then folds up behind the knee.
 const BOOT := [
- Vector4(0.0, 0.405, 0.009, -0.075),
- Vector4(0.045, 0.1575, 0.0, 0.0),
- Vector4(0.125, -0.2825, 0.0, 0.0),
- Vector4(STANCE, -0.695, 0.131, 0.57),
- Vector4(0.315, -0.837, 0.44, 0.98),
- Vector4(0.435, -0.69, 0.525, 1.08),
- Vector4(0.59, -0.26, 0.36, 0.71),
- Vector4(0.74, 0.265, 0.215, 0.29),
- Vector4(0.90, 0.62, 0.097, -0.09),
- Vector4(1.0, 0.405, 0.009, -0.075)
+ Vector4(0.0, 0.465, 0.0, -0.08),
+ Vector4(0.045, 0.231, 0.0, 0.0),
+ Vector4(0.135, -0.237, 0.0, 0.0),
+ Vector4(STANCE, -0.671, 0.14, 0.84),
+ Vector4(0.355, -0.81, 0.335, 1.01),
+ Vector4(0.46, -0.71, 0.47, 1.04),
+ Vector4(0.59, -0.29, 0.36, 0.68),
+ Vector4(0.74, 0.25, 0.197, 0.32),
+ Vector4(0.89, 0.535, 0.065, -0.025),
+ Vector4(1.0, 0.465, 0.0, -0.08)
 ]
 
 func _boot_path(phase: float) -> Vector3:
@@ -187,7 +187,7 @@ func _boot_path(phase: float) -> Vector3:
     # Hermite tangents match ground speed across contact and toe-off.
     var before: Vector4 = BOOT[i-2]
     var after: Vector4 = BOOT[(i+1)%BOOT.size()]
-    var out_rate := -STRIDE_LENGTH if i == 4 else (b.y-before.y)/(b.x-before.x)
+    var out_rate := -3.4 if i == 4 else (b.y-before.y)/(b.x-before.x)
     var in_rate := -STRIDE_LENGTH if i == BOOT.size()-1 else (after.y-a.y)/(after.x-a.x)
     z += u*(1.0-u)*(b.x-a.x)*((1.0-u)*out_rate-u*in_rate)
    # Shared slopes avoid a tiny stop at every swing key.
@@ -203,7 +203,10 @@ func _boot_path(phase: float) -> Vector3:
    if i == 2:
     return Vector3(z,0,0)
    var sole := maxf(0.27*sin(pose.w),-0.125*sin(pose.w)) - 0.19*(1.0-cos(pose.w))
-   return Vector3(z,maxf(sole,pose.z),pose.w)
+   if i == 3:
+    # Keep the front edge of the boot fixed in world space as the heel rises.
+    z += 0.27*(1.0-cos(pose.w))+0.19*sin(pose.w)
+   return Vector3(z,sole if phase<=STANCE else maxf(sole,pose.z),pose.w)
  return Vector3.ZERO
 
 # Solve each chain in skeleton space so rotating the hips doesn't drag a boot.
@@ -276,15 +279,15 @@ func _physics_process(delta: float) -> void:
  var roll := cos(stride-0.52)*gait
  var bank := -turn_lean*gait
  var center := rig.get_bone_rest(joints.Pelvis).origin
- center.x -= 0.038*weight+0.055*wind-0.043*through
+ center.x -= 0.048*weight+0.055*wind-0.043*through
  center.z += 0.082*reach-0.038*wind
  center.y -= 0.055*wind+0.025*through
- center.y -= (0.123+0.007*sin(2.0*stride))*gait
+ center.y -= (0.135+0.028*cos(2.0*stride-1.44))*gait
  rig.set_bone_pose_position(joints.Pelvis,center)
  _pose("Pelvis",0.27*body_pitch,hips+0.21*twist,0.025*weight)
- _pose("Spine",0.43*body_pitch+0.012*load_step,0.45*(shoulders-hips)+0.04*sin(stride)*gait,0.55*bank-0.023*weight)
- _pose("Chest",0.014*breath+0.30*body_pitch+0.028*load_step+0.16*reach,-0.07+0.55*(shoulders-hips)+0.79*twist,0.45*bank+0.077*roll)
- _pose("Head",0.045+0.012*breath-0.71*body_pitch-0.04*load_step+0.031*follow,0.08+0.02*sin(elapsed*0.69)-0.74*twist-shoulders+glance,-0.04*roll-0.75*bank)
+ _pose("Spine",0.43*body_pitch+0.006*load_step,0.45*(shoulders-hips)+0.04*sin(stride)*gait,0.55*bank-0.023*weight)
+ _pose("Chest",0.014*breath+0.30*body_pitch+0.014*load_step+0.16*reach,-0.07+0.55*(shoulders-hips)+0.79*twist,0.45*bank+0.077*roll)
+ _pose("Head",0.045+0.012*breath-0.71*body_pitch-0.02*load_step+0.018*follow,0.08+0.02*sin(elapsed*0.69)-0.74*twist-shoulders+glance,-0.04*roll-0.75*bank)
  for k in ["R", "L"]:
   var side := 1.0 if k == "L" else -1.0
   var cycle := stride + (PI if k == "L" else 0.0)
@@ -300,11 +303,11 @@ func _physics_process(delta: float) -> void:
 const HALF_GRIP := 0.076
 func _greatsword(wind: float, through: float, cut: float, reach: float, breath: float) -> void:
  var sway := cos(stride-0.37)*gait+0.62*carry_lag+0.13*breath
- var settle := sin(stride*2.0-0.95)*gait
- var rest := Vector3(-0.04+0.085*sway,1.49-0.105*gait+0.037*settle+0.014*breath,0.49+0.17*gait+0.032*sway)
+ var settle := -cos(stride*2.0-1.92)*gait
+ var rest := Vector3(-0.085+0.045*sway,1.49-0.105*gait+0.027*settle+0.014*breath,0.49+0.135*gait-0.044*sway)
  var center := rest.lerp(Vector3(-0.31,1.90,0.53),wind)
  center += through*(Vector3(0.32,1.43,0.46)-rest)+Vector3(0,0,0.29)*reach
- var guard := Quaternion.from_euler(Vector3(-2.11+0.075*gait+0.06*settle,-0.86+0.16*sway+0.27*carry_lag,-0.1))
+ var guard := Quaternion.from_euler(Vector3(-2.11+0.075*gait+0.025*settle,-0.86-0.125*sway+0.27*carry_lag,-0.1))
  var slash := Quaternion.from_euler(Vector3(-2.37+1.30*cut+0.23*reach,-1.12+2.62*cut,-0.12))
  var blade := guard.slerp(slash,wind+through)
  var offset := blade*Vector3.DOWN*HALF_GRIP
